@@ -58,11 +58,21 @@ IdempotencyKey = Annotated[
 
 
 def audit(
-    db: DB, actor: Principal, action: str, resource: UUID, organization: UUID | None = None
+    db: DB,
+    actor: Principal,
+    action: str,
+    resource: UUID,
+    organization: UUID | None = None,
+    details: dict[str, str | list[str] | None] | None = None,
 ) -> None:
     db.add(
         IdentityAudit(
-            actor_id=actor.id, action=action, resource_id=resource, organization_id=organization
+            actor_id=actor.id,
+            action=action,
+            resource_id=resource,
+            organization_id=organization,
+            request_id=db.info.get("request_id"),
+            details=details or {},
         )
     )
 
@@ -419,10 +429,18 @@ def set_membership(
         if user is None or not user.active:
             raise HTTPException(404)
         db.add(Membership(organization_id=organization_id, user_id=user_id, role=body.role))
-        audit(db, actor, "membership.created", user_id, organization_id)
+        audit(db, actor, "membership.created", user_id, organization_id, {"role": body.role})
     elif member.role != body.role:
+        previous_role = member.role
         member.role = body.role
-        audit(db, actor, "membership.updated", user_id, organization_id)
+        audit(
+            db,
+            actor,
+            "membership.updated",
+            user_id,
+            organization_id,
+            {"previous_role": previous_role, "role": body.role},
+        )
     return MembershipOutput(user_id=user_id, role=body.role)
 
 
@@ -436,7 +454,14 @@ def remove_membership(organization_id: UUID, user_id: UUID, actor: Human, db: DB
     member = membership_target(db, actor, organization_id, user_id, None)
     if member is not None:
         db.delete(member)
-        audit(db, actor, "membership.removed", user_id, organization_id)
+        audit(
+            db,
+            actor,
+            "membership.removed",
+            user_id,
+            organization_id,
+            {"previous_role": member.role},
+        )
     return Success()
 
 
@@ -497,7 +522,14 @@ def create_service_account(
             resource_id=account.id,
         )
     )
-    audit(db, actor, "service_account.created", account.id, organization_id)
+    audit(
+        db,
+        actor,
+        "service_account.created",
+        account.id,
+        organization_id,
+        {"scopes": account.scopes, "expires_at": account.expires_at.isoformat()},
+    )
     return ServiceAccountIssued(account=account_output(account), api_key=token)
 
 

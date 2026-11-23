@@ -103,5 +103,9 @@ class IdentityAudit(Base):
     organization_id: Mapped[UUID | None] = mapped_column(ForeignKey("organizations.id"), index=True)
     actor_id: Mapped[UUID] = mapped_column(Uuid)
     action: Mapped[str] = mapped_column(String(80))
+    request_id: Mapped[str | None] = mapped_column(String(36))
+    details: Mapped[dict[str, str | list[str] | None]] = mapped_column(
+        "metadata", JSON().with_variant(JSONB, "postgresql"), default=dict, server_default="{}"
+    )
     resource_id: Mapped[UUID] = mapped_column(Uuid)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -127,3 +127,43 @@ def test_concurrent_last_owner_changes_serialize(pg_identity):
             )
             == 1
         )
+
+
+def test_additive_audit_context_migration_preserves_existing_rows(pg_identity, migration_database):
+    import subprocess
+
+    h = pg_identity
+    response = h.client.put(
+        f"/api/v1/organizations/{h.org}/members/{h.target}",
+        json={"role": "editor"},
+        headers=h.headers,
+    )
+    assert response.status_code == 200
+    with Session(h.engine) as db:
+        record = db.scalar(
+            select(IdentityAudit).where(IdentityAudit.action == "membership.created")
+        )
+        record_id = record.id
+        assert record.details == {"role": "editor"}
+        assert record.request_id == response.headers["X-Request-ID"]
+    _, environment, root = migration_database
+    for command, revision in [("downgrade", "0002_identity"), ("upgrade", "head")]:
+        subprocess.run(
+            ["alembic", "-c", "apps/api/alembic.ini", command, revision],
+            cwd=root,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        with h.engine.connect() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT action FROM identity_audit_logs WHERE id=:id"), {"id": record_id}
+                ).scalar_one()
+                == "membership.created"
+            )
+    with Session(h.engine) as db:
+        record = db.get(IdentityAudit, record_id)
+        assert record.details == {} and record.request_id is None

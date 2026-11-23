@@ -66,6 +66,7 @@ def database(request: Request) -> Iterator[Session]:
         # Initialized during lifespan in production; this branch supports test-injected probes.
         request.app.state.identity_engine = engine
     with Session(engine, expire_on_commit=False) as session:
+        session.info["request_id"] = str(request.state.request_id)
         try:
             yield session
             session.commit()

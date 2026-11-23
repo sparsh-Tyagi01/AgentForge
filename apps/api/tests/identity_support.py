@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import httpx
 import jwt
+import pytest
 from app.core.config import Settings
 from app.main import create_app
 from app.modules.identity.models import Base, Membership, Organization, User, UserSession
@@ -14,6 +15,7 @@ from app.security.identity import SESSION_COOKIE, derive, digest, now, random_to
 from conftest import Probe
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
+from jwt.warnings import InsecureKeyLengthWarning
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -116,6 +118,10 @@ class IdentityHarness:
         if self.mode == "timeout":
             raise httpx.ReadTimeout("provider-secret", request=request)
         if request.url.path == "/jwks":
+            if self.mode == "duplicate-key":
+                return httpx.Response(200, json={"keys": [self.public_key, self.public_key]})
+            if self.mode == "weak-key":
+                return httpx.Response(200, json={"keys": [self.weak_public_key]})
             if self.mode == "jwks-outage":
                 return httpx.Response(503)
             return httpx.Response(200, json={"keys": [self.public_key]})
@@ -126,7 +132,7 @@ class IdentityHarness:
         claims = {
             "iss": "https://provider.test",
             "sub": "new-provider-subject",
-            "aud": "client",
+            "aud": self.provider.settings.oidc_client_id,
             "exp": int(time.time()) + 3600,
             "iat": int(time.time()),
             "nonce": self.parameters["nonce"],
@@ -142,6 +148,8 @@ class IdentityHarness:
             "future": {"iat": int(time.time()) + 3600},
             "azp": {"azp": "other"},
             "array-aud": {"aud": ["client", "other"]},
+            "huge-exp": {"exp": 10**100},
+            "bool-exp": {"exp": True},
             "bad-sub": {"sub": ""},
             "unverified-email": {"email_verified": False},
             "role-claims": {"role": "owner", "tenant_id": str(self.foreign_org)},
@@ -158,6 +166,21 @@ class IdentityHarness:
         if self.mode == "bad-signature":
             key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
             token = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "test-key"})
+        if self.mode == "weak-key":
+            weak_key = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+            self.weak_public_key = json.loads(
+                jwt.algorithms.RSAAlgorithm.to_jwk(weak_key.public_key())
+            )
+            self.weak_public_key.update({"kid": "test-key", "alg": "RS256"})
+            with pytest.warns(InsecureKeyLengthWarning):
+                token = jwt.encode(claims, weak_key, algorithm="RS256", headers={"kid": "test-key"})
+        if self.mode == "critical-header":
+            token = jwt.encode(
+                claims,
+                self.key,
+                algorithm="RS256",
+                headers={"kid": "test-key", "crit": ["unrecognized"]},
+            )
         if self.mode == "hmac":
             token = jwt.encode(
                 claims,

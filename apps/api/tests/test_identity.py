@@ -364,3 +364,65 @@ def test_commit_failure_never_returns_success_or_partial_audit(identity, monkeyp
     with Session(h.engine) as db:
         assert db.get(Organization, h.org).name == "A"
         assert db.scalar(select(func.count()).select_from(IdentityAudit)) == 0
+
+
+def test_idempotency_replay_is_reauthorized(identity):
+    h = identity
+    response = h.client.post(
+        BASE + "/organizations", json={"name": "Transferred"}, headers=h.headers
+    )
+    org = response.json()["id"]
+    assert response.status_code == 201
+    assert (
+        h.client.put(
+            f"{BASE}/organizations/{org}/members/{h.other}",
+            json={"role": "owner"},
+            headers=h.headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        h.client.delete(
+            f"{BASE}/organizations/{org}/members/{h.owner}", headers=h.headers
+        ).status_code
+        == 200
+    )
+    assert (
+        h.client.post(
+            BASE + "/organizations", json={"name": "Transferred"}, headers=h.headers
+        ).status_code
+        == 404
+    )
+
+
+def test_logout_all_only_revokes_the_authenticated_users_sessions(identity):
+    h = identity
+    h.authenticate(h.other)
+    other_token = h.token
+    other_session = h.session_id
+    h.authenticate(h.owner)
+    assert h.client.post(BASE + "/auth/logout-all", headers=h.headers).status_code == 200
+    with Session(h.engine) as db:
+        assert db.get(UserSession, other_session).revoked_at is None
+        assert all(
+            row.revoked_at is not None
+            for row in db.scalars(select(UserSession).where(UserSession.user_id == h.owner))
+        )
+    assert h.client.get(
+        BASE + "/auth/me", headers={"Cookie": SESSION_COOKIE + "=" + other_token}
+    ).json()["user"]["id"] == str(h.other)
+
+
+def test_membership_audit_records_transition_and_request_id(identity):
+    h = identity
+    path = f"{BASE}/organizations/{h.org}/members/{h.target}"
+    first = h.client.put(path, json={"role": "editor"}, headers=h.headers)
+    second = h.client.put(path, json={"role": "viewer"}, headers=h.headers)
+    assert first.status_code == second.status_code == 200
+    with Session(h.engine) as db:
+        change = db.scalar(
+            select(IdentityAudit).where(IdentityAudit.action == "membership.updated")
+        )
+        assert change.actor_id == h.owner and change.organization_id == h.org
+        assert change.details == {"previous_role": "editor", "role": "viewer"}
+        assert change.request_id == second.headers["X-Request-ID"]

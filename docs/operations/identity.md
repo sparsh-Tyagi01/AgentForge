@@ -27,13 +27,13 @@ The provider must issue `iss`, `sub`, `aud`, `exp`, `iat`, `nonce` and valid RS2
 
 Keep the standard Compose environment for HTTP health checks. For actual browser sessions, serve the web origin over trusted HTTPS (a local TLS reverse proxy or Next.js development HTTPS); configure that exact origin and register it with the provider. Cookie security is always enabled. For Next.js host development, use `npm run dev -- --experimental-https` after installing/trusting a local certificate as required by Next.js. First follow the README's host-vs-Docker mode switch. The API can remain private HTTP behind the HTTPS frontend/proxy; do not expose its HTTP listener as the browser origin.
 
-Next.js rewrites `/api/v1/*` to `AGENTFORGE_API_ORIGIN`, a trusted **build-time** setting. Host default: `http://127.0.0.1:8000`; the Docker web build default is `http://api:8000`. Rebuild when changing the upstream. Never include credentials in that URL. The public origin is separately injected into the API and must match the browser origin, not the upstream API hostname. Recreate API containers after changing OIDC settings with `docker compose up -d --build api`.
+Next.js rewrites `/api/v1/*` to `AGENTFORGE_API_ORIGIN`, a trusted **build-time** setting. Host default: `http://127.0.0.1:8000`; the Docker web build default is `http://api:8000`. Rebuild when changing the upstream. Never include credentials in that URL. To override the Docker build argument explicitly, run `docker compose build --build-arg AGENTFORGE_API_ORIGIN=https://internal-api.example web`, then `docker compose up -d --no-build web`. Keep the same build argument in your deployment pipeline; an ordinary rebuild without it uses the Dockerfile default. The public origin is separately injected into the API and must match the browser origin, not the upstream API hostname. Recreate API containers after changing OIDC settings with `docker compose up -d --build api`.
 
 Navigate directly to `/api/v1/auth/login` on the HTTPS origin. The landing page is unchanged and does not implement organization-management UI. Use the documented API for membership and credential management. Login flow integration and cryptographic verification are tested with HTTP provider fixtures; a live-provider login remains an external configuration verification step.
 
 ## Migration and rollback
 
-Revision `0002_identity` adds users, organizations, memberships, login transactions, sessions, service accounts, identity idempotency and append-only identity audit records. It adds foreign keys, unique issuer/subject and credential hashes, role/scope checks, membership lookup indexes, deferred ownership constraints and audit mutation guards. It does not add workflow or execution tables. Normal startup runs `alembic upgrade head` before applications.
+Revision `0002_identity` adds users, organizations, memberships, login transactions, sessions, service accounts, identity idempotency and append-only identity audit records. It adds foreign keys, unique issuer/subject and credential hashes, role/scope checks, membership lookup indexes, deferred ownership constraints and audit mutation guards. Additive revision `0003_identity_audit_context` adds server request IDs and secret-free role/scope metadata. Older rows retain null request IDs and empty context rather than inventing history. Neither revision adds workflow or execution tables. Normal startup runs `alembic upgrade head` before applications.
 
 ```sh
 uv run --env-file .env --frozen alembic -c apps/api/alembic.ini upgrade head
@@ -45,6 +45,8 @@ Rolling back application code to Stage 01 can leave the additional identity sche
 ```sh
 uv run --env-file .env --frozen alembic -c apps/api/alembic.ini downgrade 0001_baseline
 ```
+
+Downgrade from `0003_identity_audit_context` to `0002_identity` retains identity/audit rows but deletes request IDs and role/scope history. Re-upgrade cannot reconstruct that context; restoring a backup is necessary to recover it.
 
 After a restore/downgrade, confirm revision and re-upgrade before starting Stage 02. Never exercise downgrade tests on the application schema: the test fixture creates a randomly named isolated PostgreSQL schema, applies migrations there, and drops only that schema afterward. The test database role needs CREATE SCHEMA permission; the test environment must explicitly be `test`.
 

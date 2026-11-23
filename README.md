@@ -59,3 +59,5 @@ Follow [Stage 02 configuration](docs/operations/identity.md) to register a real 
 `make lint typecheck test` runs both language suites. `make contracts` exports OpenAPI and generates TypeScript declarations; CI rejects drift. `make build` builds Next.js. After `make up`, run `set -a; . ./.env; set +a` in the same terminal, then run `make integration` against a **disposable** database. Integration tests use isolated PostgreSQL schemas for migration rollback, the full role matrix and cross-tenant checks; they also ping the named live worker. They skip unless explicitly enabled. CI boots the full stack and runs them.
 
 See [operations](docs/operations/local-development.md), [health/API contract](docs/api/README.md), [architecture](docs/architecture/README.md), [security](docs/security/stage01.md) and [delivery evidence](docs/operations/stage01-delivery.md).
+
+Stage 02 acceptance evidence and full change inventory: [delivery report](docs/operations/stage02-delivery.md).

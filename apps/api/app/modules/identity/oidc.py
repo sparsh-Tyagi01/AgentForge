@@ -4,6 +4,7 @@ import hmac
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote_plus
 
 import httpx
 import jwt
@@ -20,8 +21,8 @@ class ProviderClaims(BaseModel):
     iss: str
     sub: str = Field(min_length=1, max_length=255)
     aud: str
-    exp: int
-    iat: int
+    exp: int = Field(gt=0, le=253402300799)
+    iat: int = Field(ge=0, le=253402300799)
     nonce: str
     azp: str | None = None
     email: str | None = Field(default=None, max_length=320)
@@ -85,7 +86,10 @@ class OIDCClient:
                     client,
                     "POST",
                     settings.oidc_token_endpoint,
-                    auth=(settings.oidc_client_id, settings.oidc_client_secret.get_secret_value()),
+                    auth=(
+                        quote_plus(settings.oidc_client_id, safe=""),
+                        quote_plus(settings.oidc_client_secret.get_secret_value(), safe=""),
+                    ),
                     data={
                         "grant_type": "authorization_code",
                         "code": code,
@@ -97,7 +101,12 @@ class OIDCClient:
                 if not isinstance(token, str) or len(token) > 32768:
                     raise ValueError("missing ID token")
                 header = jwt.get_unverified_header(token)
-                if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
+                if (
+                    header.get("alg") != "RS256"
+                    or not isinstance(header.get("kid"), str)
+                    or header.get("crit") is not None
+                    or header.get("typ", "JWT") != "JWT"
+                ):
                     raise ValueError("invalid signing header")
                 jwks = self._json(client, "GET", settings.oidc_jwks_uri)
                 keys = jwks.get("keys")
@@ -116,6 +125,8 @@ class OIDCClient:
                 if len(eligible) != 1:
                     raise ValueError("unknown or ambiguous signing key")
                 key = jwt.PyJWK.from_dict(eligible[0], algorithm="RS256")
+                if not 2048 <= getattr(key.key, "key_size", 0) <= 8192:
+                    raise ValueError("insufficient RSA key size")
                 payload = jwt.decode(
                     token,
                     key.key,

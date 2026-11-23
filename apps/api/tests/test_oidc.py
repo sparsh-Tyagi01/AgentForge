@@ -48,12 +48,17 @@ def test_signed_provider_login_cookie_session_and_replay(identity):
     "mode",
     [
         "issuer",
+        "duplicate-key",
+        "weak-key",
+        "critical-header",
         "audience",
         "nonce",
         "expired",
         "future",
         "azp",
         "array-aud",
+        "huge-exp",
+        "bool-exp",
         "bad-sub",
         "missing-nonce",
         "unknown-key",
@@ -169,3 +174,36 @@ def test_disabled_oidc_fails_closed_without_provider_calls(identity):
     h.app.state.identity_settings = h.settings.model_copy(update={"oidc_enabled": False})
     assert h.client.get("/api/v1/auth/login").status_code == 503
     assert not h.calls
+
+
+def test_client_secret_basic_form_encodes_special_characters(identity):
+    import base64
+
+    from pydantic import SecretStr
+
+    h = identity
+    settings = h.settings.model_copy(
+        update={"oidc_client_id": "client:+", "oidc_client_secret": SecretStr("secret+ :")}
+    )
+    h.app.state.identity_settings = settings
+    h.provider.settings = settings
+    state = h.flow()
+    assert complete(h, state).status_code == 302
+    token_request = next(call for call in h.calls if call.url.path == "/token")
+    assert (
+        base64.b64decode(token_request.headers["authorization"].split(" ")[1]).decode()
+        == "client%3A%2B:secret%2B+%3A"
+    )
+
+
+def test_verified_email_does_not_link_to_existing_identity(identity):
+    h = identity
+    with Session(h.engine) as db:
+        db.get(User, h.owner).email = "person@example.test"
+        db.commit()
+    state = h.flow()
+    assert complete(h, state).status_code == 302
+    response = h.client.get("/api/v1/auth/me")
+    assert response.json()["user"]["email"] == "person@example.test"
+    assert response.json()["user"]["id"] != str(h.owner)
+    assert h.client.get(f"/api/v1/organizations/{h.org}").status_code == 404

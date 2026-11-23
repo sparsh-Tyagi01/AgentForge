@@ -1,0 +1,49 @@
+name: Stage 01 checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.8"
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: npm ci --ignore-scripts
+      - run: make lint typecheck test
+      - run: make contracts && git diff --exit-code -- docs/api/openapi.json packages/api-client/src/schema.d.ts
+      - run: make build
+      - run: cp .env.example .env
+      - name: Boot the complete local environment
+        run: docker compose up --build -d --wait --wait-timeout 240
+      - name: Verify real infrastructure and reversible migration
+        run: |
+          set -a
+          . ./.env
+          set +a
+          make integration
+      - name: Smoke public health endpoints
+        run: |
+          curl --fail --silent http://localhost:8000/api/v1/health/live
+          curl --fail --silent http://localhost:8000/api/v1/health/ready
+          curl --fail --silent http://localhost:3000/api/healthz
+      - name: Container diagnostics
+        if: failure()
+        run: docker compose ps -a
+      - name: Clean disposable CI volumes
+        if: always()
+        run: docker compose down -v

@@ -1,0 +1,40 @@
+import pytest
+from app.core.config import Settings
+from pydantic import ValidationError
+
+
+@pytest.mark.parametrize("url", ["sqlite:///tmp.db", "postgresql://localhost/db", ""])
+def test_only_postgres(url):
+    with pytest.raises(ValidationError):
+        Settings(database_url=url, redis_url="redis://localhost/0")
+
+
+@pytest.mark.parametrize("url", ["http://localhost", "redis://", ""])
+def test_bad_broker(url):
+    with pytest.raises(ValidationError):
+        Settings(database_url="postgresql+psycopg://localhost/db", redis_url=url)
+
+
+@pytest.mark.parametrize("timeout", [0, -1, 11])
+def test_bounded_timeouts(timeout):
+    with pytest.raises(ValidationError):
+        Settings(
+            database_url="postgresql+psycopg://localhost/db",
+            redis_url="redis://localhost/0",
+            dependency_timeout_seconds=timeout,
+        )
+
+
+def test_credentials_redacted():
+    settings = Settings(
+        database_url="postgresql+psycopg://user:password@localhost/db",
+        redis_url="rediss://:password@localhost/0",
+    )
+    assert "password" not in repr(settings)
+
+
+def test_missing_configuration_fails_closed(monkeypatch):
+    monkeypatch.delenv("AGENTFORGE_DATABASE_URL", raising=False)
+    monkeypatch.delenv("AGENTFORGE_REDIS_URL", raising=False)
+    with pytest.raises(ValidationError):
+        Settings()

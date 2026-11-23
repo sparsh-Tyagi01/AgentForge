@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from redis import Redis
+from redis.backoff import NoBackoff
+from redis.retry import Retry
 from sqlalchemy import Engine, create_engine, text
 
 from app.core.config import Settings
@@ -37,6 +39,7 @@ class InfrastructureProbe:
             socket_connect_timeout=timeout,
             socket_timeout=timeout,
             retry_on_timeout=False,
+            retry=Retry(NoBackoff(), 0),
         )
         return cls(engine, client)
 

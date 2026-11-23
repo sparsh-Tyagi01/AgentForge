@@ -4,7 +4,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 UV_COMPILE_BYTECODE=1
 WORKDIR /srv/agentforge
 COPY pyproject.toml uv.lock ./
 COPY apps/api apps/api
-RUN uv sync --frozen --no-dev --no-editable && useradd --uid 10001 --create-home agentforge
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-editable && useradd --uid 10001 --create-home agentforge
 ENV PATH="/srv/agentforge/.venv/bin:$PATH"
 USER 10001
 EXPOSE 8000

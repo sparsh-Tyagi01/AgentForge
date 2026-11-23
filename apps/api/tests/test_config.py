@@ -3,7 +3,16 @@ from app.core.config import Settings
 from pydantic import ValidationError
 
 
-@pytest.mark.parametrize("url", ["sqlite:///tmp.db", "postgresql://localhost/db", ""])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "sqlite:///tmp.db",
+        "postgresql://localhost/db",
+        "",
+        "postgresql+psycopg://",
+        "postgresql+psycopg://localhost/",
+    ],
+)
 def test_only_postgres(url):
     with pytest.raises(ValidationError):
         Settings(database_url=url, redis_url="redis://localhost/0")
@@ -15,7 +24,7 @@ def test_bad_broker(url):
         Settings(database_url="postgresql+psycopg://localhost/db", redis_url=url)
 
 
-@pytest.mark.parametrize("timeout", [0, -1, 11])
+@pytest.mark.parametrize("timeout", [0, -1, 11, float("nan"), float("inf")])
 def test_bounded_timeouts(timeout):
     with pytest.raises(ValidationError):
         Settings(
@@ -38,3 +47,11 @@ def test_missing_configuration_fails_closed(monkeypatch):
     monkeypatch.delenv("AGENTFORGE_REDIS_URL", raising=False)
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_invalid_config_error_hides_secret_input():
+    with pytest.raises(ValidationError) as caught:
+        Settings(
+            database_url="http://user:sensitive-password@host/db", redis_url="redis://localhost/0"
+        )
+    assert "sensitive-password" not in str(caught.value)

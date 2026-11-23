@@ -1,4 +1,4 @@
-FROM node:24.16.0-bookworm-slim AS build
+FROM node:24.16.0-bookworm-slim@sha256:2c87ef9bd3c6a3bd4b472b4bec2ce9d16354b0c574f736c476489d09f560a203 AS build
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /srv/agentforge
 COPY package.json package-lock.json ./
@@ -9,10 +9,11 @@ COPY apps/web apps/web
 COPY packages/api-client packages/api-client
 RUN npm run build
 
-FROM node:24.16.0-bookworm-slim
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+FROM node:24.16.0-bookworm-slim@sha256:2c87ef9bd3c6a3bd4b472b4bec2ce9d16354b0c574f736c476489d09f560a203
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 WORKDIR /srv/agentforge
-COPY --from=build --chown=node:node /srv/agentforge /srv/agentforge
+COPY --from=build --chown=node:node /srv/agentforge/apps/web/.next/standalone ./
+COPY --from=build --chown=node:node /srv/agentforge/apps/web/.next/static ./apps/web/.next/static
 USER node
 EXPOSE 3000
-CMD ["npm", "run", "start", "--workspace", "@agentforge/web"]
+CMD ["node", "apps/web/server.js"]

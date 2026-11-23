@@ -6,6 +6,9 @@ def test_worker_has_json_only_bounded_configuration(monkeypatch):
     get_settings.cache_clear()
     from app.workers.celery_app import celery_app, health_payload
 
+    # Resolve the real broker transport without connecting to an external provider.
+    with celery_app.connection_for_read() as connection:
+        assert connection.transport.driver_type == "redis"
     assert celery_app.conf.accept_content == ["json"]
     assert celery_app.conf.task_time_limit == 15
     assert celery_app.conf.broker_connection_max_retries == 5

@@ -1,9 +1,20 @@
 import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+import js from "@eslint/js";
+import tseslint from "typescript-eslint";
+import next from "@next/eslint-plugin-next";
+import reactHooks from "eslint-plugin-react-hooks";
+import globals from "globals";
 
 export default defineConfig([
-  ...nextVitals, ...nextTs,
-  { settings: { next: { rootDir: "apps/web/" } } },
   globalIgnores(["**/.next/**", "**/node_modules/**", "**/schema.d.ts", ".venv/**"]),
+  js.configs.recommended,
+  tseslint.configs.recommended,
+  { languageOptions: { globals: { ...globals.node, ...globals.browser } } },
+  {
+    files: ["apps/web/**/*.{ts,tsx}"],
+    plugins: { "@next/next": next },
+    settings: { next: { rootDir: "apps/web/" } },
+    rules: { ...next.configs.recommended.rules, ...next.configs["core-web-vitals"].rules },
+  },
+  { ...reactHooks.configs.flat.recommended, files: ["apps/web/**/*.{ts,tsx}"] },
 ]);

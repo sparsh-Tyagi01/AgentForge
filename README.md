@@ -4,7 +4,7 @@ Production-oriented multi-tenant AI workflow automation. **Stage 01 only:** repo
 
 ## Local environment
 
-Requirements: Docker Engine with Compose v2, Node **24.16.0**, npm **11.13.0**, Python **3.12**, uv **0.13.8**. Node is pinned in `.nvmrc`; Python minor in `.python-version`. Direct dependencies and transitive dependency locks are committed. Container version tags are pinned (not digest-immutable; see ADR 0002).
+Requirements: Docker Engine with Compose v2, Node **24.16.0**, npm **11.13.0**, Python **3.12**, uv **0.13.8**. Node is pinned in `.nvmrc`; Python minor in `.python-version`. Direct dependencies and transitive dependency locks are committed. Container base and service images are pinned by digest; see ADR 0002.
 
 ```sh
 cp .env.example .env

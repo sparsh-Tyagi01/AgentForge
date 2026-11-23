@@ -88,3 +88,17 @@ def test_json_logs_do_not_include_exception_or_arbitrary_extras():
     record = logging.LogRecord("test", logging.ERROR, "", 1, "safe_event", (), None)
     record.password = "secret-password"
     assert "secret-password" not in JsonFormatter().format(record)
+
+
+def test_invalid_server_output_fails_safely(capsys):
+    app = create_app(Probe())
+
+    @app.get("/invalid-output", response_model=HealthResponse)
+    def invalid_output():
+        return {"service": "unknown", "secret": "sensitive-output"}
+
+    with TestClient(app) as client:
+        response = client.get("/invalid-output")
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    assert "sensitive-output" not in response.text + capsys.readouterr().err

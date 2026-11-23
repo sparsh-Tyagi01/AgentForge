@@ -55,3 +55,22 @@ def test_invalid_config_error_hides_secret_input():
             database_url="http://user:sensitive-password@host/db", redis_url="redis://localhost/0"
         )
     assert "sensitive-password" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"oidc_enabled": True},
+        {"public_origin": "http://localhost:3000"},
+        {"public_origin": "https://localhost:3000/path"},
+        {"auth_secret": "short"},
+        {"session_max_seconds": 28801},
+    ],
+)
+def test_identity_configuration_fails_closed(changes):
+    with pytest.raises(ValidationError):
+        Settings(
+            database_url="postgresql+psycopg://localhost/db",
+            redis_url="redis://localhost/0",
+            **changes,
+        )

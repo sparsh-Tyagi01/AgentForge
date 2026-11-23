@@ -6,19 +6,29 @@ from uuid import uuid4
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy import Engine
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException
 from starlette.responses import Response
 
 from app.api.v1.health import router
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.contracts import ErrorDetail, ErrorResponse
 from app.core.dependencies import DependencyProbe, InfrastructureProbe
 from app.core.logging import configure_logging
+from app.modules.identity.oidc import OIDCClient
+from app.modules.identity.routes import router as identity_router
 
 logger = logging.getLogger("agentforge")
 
 
-def create_app(probe: DependencyProbe | None = None) -> FastAPI:
+def create_app(
+    probe: DependencyProbe | None = None,
+    *,
+    identity_settings: Settings | None = None,
+    identity_engine: Engine | None = None,
+    oidc_client: OIDCClient | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         configure_logging()
@@ -26,6 +36,10 @@ def create_app(probe: DependencyProbe | None = None) -> FastAPI:
             probe if probe is not None else InfrastructureProbe.from_settings(get_settings())
         )
         application.state.probe = active_probe
+        if application.state.identity_engine is None and isinstance(
+            active_probe, InfrastructureProbe
+        ):
+            application.state.identity_engine = active_probe.engine
         try:
             yield
         finally:
@@ -33,14 +47,30 @@ def create_app(probe: DependencyProbe | None = None) -> FastAPI:
 
     application = FastAPI(
         title="AgentForge API",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
-        description="Stage 01 infrastructure contracts. Health routes expose no tenant data.",
+        description=(
+            "AgentForge infrastructure and identity API. "
+            "Tenant authorization is enforced server-side."
+        ),
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        responses={422: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+        responses={code: {"model": ErrorResponse} for code in (401, 403, 404, 409, 422, 500, 503)},
     )
+
+    application.state.identity_settings = identity_settings
+    application.state.identity_engine = identity_engine
+    application.state.oidc_client = oidc_client
+
+    @application.exception_handler(IntegrityError)
+    async def integrity_error(request: Request, exc: IntegrityError) -> JSONResponse:
+        return error_response(request, 409, "conflict", "Change conflicts with current state")
+
+    @application.exception_handler(SQLAlchemyError)
+    async def database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+        logger.error("database_unavailable", extra={"request_id": request.state.request_id})
+        return error_response(request, 503, "unavailable", "Service unavailable")
 
     def error_response(request: Request, status: int, code: str, message: str) -> JSONResponse:
         detail = ErrorDetail.model_validate(
@@ -58,7 +88,14 @@ def create_app(probe: DependencyProbe | None = None) -> FastAPI:
 
     @application.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
-        code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "http_error")
+        code = {
+            401: "unauthenticated",
+            403: "forbidden",
+            404: "not_found",
+            405: "method_not_allowed",
+            409: "conflict",
+            503: "unavailable",
+        }.get(exc.status_code, "http_error")
         return error_response(request, exc.status_code, code, "Request could not be served")
 
     @application.middleware("http")
@@ -75,6 +112,7 @@ def create_app(probe: DependencyProbe | None = None) -> FastAPI:
             response = error_response(request, 500, "internal_error", "Internal server error")
         response.headers["X-Request-ID"] = request.state.request_id
         response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         logger.info(
             "request_completed",
@@ -86,6 +124,7 @@ def create_app(probe: DependencyProbe | None = None) -> FastAPI:
         return response
 
     application.include_router(router, prefix="/api/v1")
+    application.include_router(identity_router, prefix="/api/v1")
     return application
 
 

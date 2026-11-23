@@ -26,7 +26,15 @@ class ReadinessResponse(Contract):
 
 class ErrorDetail(Contract):
     code: Literal[
-        "invalid_request", "not_found", "method_not_allowed", "internal_error", "http_error"
+        "invalid_request",
+        "not_found",
+        "method_not_allowed",
+        "internal_error",
+        "http_error",
+        "unauthenticated",
+        "forbidden",
+        "conflict",
+        "unavailable",
     ]
     message: str
     request_id: str

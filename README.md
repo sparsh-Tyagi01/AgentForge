@@ -1,6 +1,6 @@
 # AgentForge
 
-Production-oriented multi-tenant AI workflow automation. **Stage 01 only:** repository, infrastructure, health contracts and engineering checks. There are no workflow, authentication, integration, agent or tenant-data endpoints yet.
+Production-oriented multi-tenant AI workflow automation. **Stages 01–02:** infrastructure, OIDC sessions, organizations, memberships, role authorization and scoped service accounts. Workflow execution, integrations and agents are not implemented yet.
 
 ## Local environment
 
@@ -48,8 +48,14 @@ npm run dev
 
 `make down` preserves data volumes. `docker compose down -v` irreversibly removes local data: use only for disposable environments.
 
+## Identity and organizations
+
+Follow [Stage 02 configuration](docs/operations/identity.md) to register a real OIDC provider, configure HTTPS and enable login. Provider credentials are required; login fails closed until configured. There is no development user/token bypass. Navigate to `/api/v1/auth/login` on the HTTPS web origin; Next.js proxies versioned API routes to FastAPI. The current web page remains an infrastructure landing page; organization management is exposed through typed APIs, not a management UI.
+
+`GET /api/v1/auth/me` returns the current profile and CSRF token. Cookie-authenticated mutations require that token in `X-CSRF-Token` plus the exact configured `Origin`. Organization path IDs are untrusted selectors and must pass a current membership check. See the [role matrix and API contracts](docs/api/identity.md).
+
 ## Verification
 
-`make lint typecheck test` runs both language suites. `make contracts` exports OpenAPI and generates TypeScript declarations; CI rejects drift. `make build` builds Next.js. After `make up`, run `set -a; . ./.env; set +a` in the same terminal, then run `make integration` against a **disposable** database. Integration tests perform migration downgrade/re-upgrade and ping the named live worker; they skip unless explicitly enabled. CI boots the full stack and runs them.
+`make lint typecheck test` runs both language suites. `make contracts` exports OpenAPI and generates TypeScript declarations; CI rejects drift. `make build` builds Next.js. After `make up`, run `set -a; . ./.env; set +a` in the same terminal, then run `make integration` against a **disposable** database. Integration tests use isolated PostgreSQL schemas for migration rollback, the full role matrix and cross-tenant checks; they also ping the named live worker. They skip unless explicitly enabled. CI boots the full stack and runs them.
 
 See [operations](docs/operations/local-development.md), [health/API contract](docs/api/README.md), [architecture](docs/architecture/README.md), [security](docs/security/stage01.md) and [delivery evidence](docs/operations/stage01-delivery.md).

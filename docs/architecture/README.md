@@ -1,6 +1,6 @@
-# Stage 01 architecture
+# AgentForge architecture (Stages 01–02)
 
-The Engineering Specification v1.0 (November 2026), chapters 21 and 24, defines the target. Stage 01 establishes boundaries without implementing later capabilities.
+The Engineering Specification v1.0 (November 2026), chapters 21 and 24, defines the target. Stage 01 establishes infrastructure; Stage 02 adds identity and tenant authorization without implementing workflow capabilities.
 
 | Path | Responsibility |
 | --- | --- |
@@ -15,8 +15,8 @@ The Engineering Specification v1.0 (November 2026), chapters 21 and 24, defines 
 | `infrastructure` | Local containers and documented future deployment boundaries |
 | `docs` | API, ADRs, security and operations |
 
-The API and worker share one Python distribution and configuration. PostgreSQL is the future authoritative execution store. Redis is a broker/cache only; Stage 01 persists no workflow execution state. No tasks are dispatched for business operations. A live worker is probed through Celery control ping targeted to its exact node name, independently of API liveness. Health routes never resolve identities or tenant-owned resources.
+The API and worker share one Python distribution and configuration. PostgreSQL is the future authoritative execution store. Redis is a broker/cache only; Stage 01 persists no workflow execution state. No tasks are dispatched for business operations. A live worker is probed through Celery control ping targeted to its exact node name, independently of API liveness. Health routes retain their public Stage 01 contracts. Product identity routes resolve server-side principals and authorize tenant resources independently.
 
-Future engine state transitions, outbox, immutable versions, tenant authorization, OIDC, RLS, LangGraph, LiteLLM, React Flow and Zustand belong to their requested stages. Adding them now would establish unreviewed product contracts. Any future tenant-owned query and tool action must authorize the principal and enforce tenant ownership at the server boundary; opaque IDs and tenant headers alone confer no authority.
+Stage 02 identity models and routes live in `apps/api/app/modules/identity`; reusable authentication, CSRF and authorization dependencies live in `apps/api/app/security/identity.py`. See [ADR 0004](adr/0004-identity-and-authorization.md). Future engine state transitions, outbox, immutable workflow versions, RLS, LangGraph, LiteLLM, React Flow and Zustand belong to their requested stages. Adding them now would establish unreviewed product contracts. Any future tenant-owned query and tool action must authorize the principal and enforce tenant ownership at the server boundary; opaque IDs and tenant headers alone confer no authority.
 
 Accepted decisions: [0001 boundaries](adr/0001-monorepo-and-contracts.md), [0002 reproducibility](adr/0002-reproducible-development.md), [0003 health and security](adr/0003-health-and-security-boundary.md).

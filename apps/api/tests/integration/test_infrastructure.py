@@ -7,7 +7,7 @@ from app.core.config import Settings
 from app.core.dependencies import InfrastructureProbe
 from app.main import create_app
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
 pytestmark = pytest.mark.integration
 ROOT = Path(__file__).resolve().parents[4]
@@ -26,28 +26,24 @@ def test_real_readiness(infrastructure):
         assert client.get("/api/v1/health/ready").status_code == 200
 
 
-def test_migration_upgrade_downgrade_and_reupgrade(infrastructure):
-    # Only run against the dedicated empty test database; never a production database.
-    assert infrastructure.environment == "test"
-    for revision in ["head", "base", "head"]:
-        command = "downgrade" if revision == "base" else "upgrade"
+def test_migration_upgrade_downgrade_and_reupgrade(migration_database):
+    engine, environment, root = migration_database
+    for revision in ["0001_baseline", "head", "base", "head"]:
+        command = "downgrade" if revision in {"base", "0001_baseline"} else "upgrade"
         subprocess.run(
             ["alembic", "-c", "apps/api/alembic.ini", command, revision],
-            cwd=ROOT,
+            cwd=root,
+            env=environment,
             check=True,
             capture_output=True,
             text=True,
             timeout=30,
         )
-    engine = create_engine(infrastructure.database_url.get_secret_value())
-    try:
-        with engine.connect() as connection:
-            assert (
-                connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                == "0001_baseline"
-            )
-    finally:
-        engine.dispose()
+    with engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+            == "0002_identity"
+        )
 
 
 def test_real_worker_ping(infrastructure):

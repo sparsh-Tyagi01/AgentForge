@@ -1,9 +1,9 @@
 from alembic import context
 from app.core.config import get_settings
+from app.modules.identity.models import Base
 from sqlalchemy import create_engine, pool
 
-# No tenant or execution tables are introduced in Stage 01.
-target_metadata = None
+target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:

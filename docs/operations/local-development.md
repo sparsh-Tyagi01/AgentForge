@@ -17,16 +17,9 @@ Configuration reads the environment only. There are no production secret default
 
 ## Migrations and rollback
 
-The first migration is an intentionally empty lineage baseline. Only Alembic's revision table is introduced. To verify manually against a disposable database:
+Stage 01 baseline `0001_baseline` is empty; Stage 02 `0002_identity` adds persistent identity data and database guards. Run `uv run --env-file .env --frozen alembic -c apps/api/alembic.ini upgrade head` to apply the current schema. See [identity operations](identity.md) for configuration and rollback. Downgrading to the baseline/base now deletes all Stage 02 data; never run the old baseline smoke sequence on an application database.
 
-```sh
-uv run --env-file .env --frozen alembic -c apps/api/alembic.ini upgrade head
-uv run --env-file .env --frozen alembic -c apps/api/alembic.ini current
-uv run --env-file .env --frozen alembic -c apps/api/alembic.ini downgrade base
-uv run --env-file .env --frozen alembic -c apps/api/alembic.ini upgrade head
-```
-
-Downgrade removes the revision row and leaves the empty Alembic version table. No application data exists to remove. Future downgrades must be reviewed for data loss and compatibility; never run the integration suite against production. Migrations do not print the connection URL. The baseline has no pgvector extension DDL.
+Integration tests exercise downgrade/re-upgrade only in randomly named isolated PostgreSQL schemas and require `AGENTFORGE_ENVIRONMENT=test`. Do not run the integration suite against a production database.
 
 ## Choosing a startup mode
 

@@ -209,10 +209,37 @@ class WorkflowRun(TenantEntity, Base):
         ),
         json_object("inputs_jsonb"),
         Index("ix_run_tenant_status", "organization_id", "status"),
+        Index(
+            "ix_runs_due",
+            "organization_id",
+            "next_tick_at",
+            postgresql_where=text("next_tick_at IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "(plan_jsonb IS NULL AND deadline_at IS NULL AND requested_by IS NULL) OR "
+            "(plan_jsonb IS NOT NULL AND jsonb_typeof(plan_jsonb) = 'object' "
+            "AND deadline_at IS NOT NULL AND requested_by IS NOT NULL "
+            "AND octet_length(plan_jsonb::text) <= 1048576)",
+            name="ck_run_orchestration_plan",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "(next_tick_at IS NOT NULL) = (plan_jsonb IS NOT NULL "
+            "AND status NOT IN ('COMPLETED','FAILED','CANCELLED','TIMED_OUT'))",
+            name="ck_run_tick_presence",
+        ),
     )
     workflow_id: Mapped[UUID] = mapped_column(Uuid)
     workflow_version_id: Mapped[UUID] = mapped_column(Uuid)
     trigger_id: Mapped[UUID | None] = mapped_column(Uuid)
+    plan_jsonb: Mapped[JsonObject | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+    )
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_tick_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    requested_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_run_requester")
+    )
     status: Mapped[str] = mapped_column(String(16), default="PENDING", server_default="PENDING")
     inputs_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
     output_ref: Mapped[str | None] = mapped_column(String(2048))
@@ -246,12 +273,21 @@ class NodeRun(TenantEntity, Base):
             name="ck_node_status",
         ),
         json_object("outputs_jsonb"),
+        json_object("resolved_inputs", limit=131072),
+        CheckConstraint("sdk_attempt BETWEEN 1 AND 3", name="ck_node_sdk_attempt"),
         Index("ix_node_run_status", "organization_id", "run_id", "status"),
     )
     run_id: Mapped[UUID] = mapped_column(Uuid)
     node_id: Mapped[str] = mapped_column(String(128))
     status: Mapped[str] = mapped_column(String(24), default="PENDING", server_default="PENDING")
     current_attempt_id: Mapped[UUID | None] = mapped_column(Uuid)
+    dispatch_id: Mapped[UUID | None] = mapped_column(Uuid)
+    wake_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resume_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sdk_attempt: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    resolved_inputs: Mapped[JsonObject | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+    )
     outputs_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
     output_ref: Mapped[str | None] = mapped_column(String(2048))
 
@@ -284,6 +320,7 @@ class NodeAttempt(TenantEntity, Base):
             "(status = 'RUNNING') = (ended_at IS NULL)", name="ck_attempt_terminal_time"
         ),
         Index("ix_attempt_expired_lease", "status", "lease_expires_at"),
+        json_object("result_jsonb", limit=131072),
         Index(
             "uq_node_active_attempt",
             "organization_id",
@@ -300,6 +337,9 @@ class NodeAttempt(TenantEntity, Base):
     lease_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_code: Mapped[str | None] = mapped_column(String(64))
+    result_jsonb: Mapped[JsonObject | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+    )
 
 
 class PolicyVersion(TenantEntity, Base):

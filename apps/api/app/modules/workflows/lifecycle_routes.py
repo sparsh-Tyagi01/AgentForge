@@ -162,7 +162,16 @@ def lookup_key(db: DB, access: Access, scope: str, key: str, digest: str) -> UUI
     return record.outcome_ref
 
 
-def save_key(db: DB, access: Access, scope: str, key: str, digest: str, outcome: UUID) -> None:
+def save_key(
+    db: DB,
+    access: Access,
+    scope: str,
+    key: str,
+    digest: str,
+    outcome: UUID,
+    *,
+    run_id: UUID | None = None,
+) -> None:
     db.add(
         IdempotencyRecord(
             organization_id=access.organization_id,
@@ -170,6 +179,7 @@ def save_key(db: DB, access: Access, scope: str, key: str, digest: str, outcome:
             key=key,
             request_hash=digest,
             outcome_ref=outcome,
+            run_id=run_id,
             expires_at=now() + timedelta(days=1),
         )
     )

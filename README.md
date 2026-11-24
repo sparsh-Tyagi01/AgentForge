@@ -1,6 +1,6 @@
 # AgentForge
 
-Production-oriented multi-tenant AI workflow automation. **Stages 01–03:** infrastructure, identity/authorization, tenant-owned persistence and opt-in data retention. Workflow execution, integrations and agents are not implemented yet.
+Production-oriented multi-tenant AI workflow automation. Stages 01–07 cover infrastructure, tenant identity and storage, workflow compilation, the node SDK, immutable workflow releases and durable manual execution.
 
 ## Local environment
 
@@ -15,14 +15,14 @@ curl --fail http://127.0.0.1:8000/api/v1/health/ready
 curl --fail http://127.0.0.1:3000/api/healthz
 ```
 
-Compose runs PostgreSQL/pgvector, password-protected Redis, a one-shot Alembic migrator, API, Celery worker and Next.js. Ports bind to loopback. Docker builds use locked installs. `make up` waits for actual health checks and migration success. The pgvector **image** contains the extension; Stage 01 does not enable it or create embedding tables.
+Compose runs PostgreSQL/pgvector, password-protected Redis, a one-shot Alembic migrator, API, orchestrator, Celery worker and Next.js. Ports bind to loopback. Docker builds use locked installs. `make up` waits for actual health checks and migration success. The pgvector **image** contains the extension; Stage 01 does not enable it or create embedding tables.
 
-After `make up`, the API, worker and web are already running in Docker. Open http://localhost:3000; do not also start host copies on the same ports or with the same worker name.
+After `make up`, the API, orchestrator, worker and web are already running in Docker. Open http://localhost:3000; do not also start host copies on the same ports or with the same worker name.
 
 To switch to host development, first stop the Docker application containers and keep their dependencies running:
 
 ```sh
-docker compose stop api worker web
+docker compose stop api orchestrator worker web
 docker compose up -d --wait postgres redis
 uv run --env-file .env --frozen alembic -c apps/api/alembic.ini upgrade head
 ```
@@ -36,11 +36,16 @@ uv run --env-file .env --frozen uvicorn app.main:app --port 8000 --no-access-log
 
 ```sh
 # Terminal 2: worker
-uv run --env-file .env --frozen celery -A app.workers.celery_app:celery_app worker --hostname=agentforge@worker --queues=infrastructure --loglevel=WARNING
+uv run --env-file .env --frozen celery -A app.workers.celery_app:celery_app worker --hostname=agentforge@worker --queues=infrastructure,workflow --loglevel=WARNING
 ```
 
 ```sh
-# Terminal 3: web
+# Terminal 3: orchestrator
+uv run --env-file .env --frozen python -m app.modules.runs.daemon
+```
+
+```sh
+# Terminal 4: web
 npm run dev
 ```
 
@@ -56,7 +61,7 @@ Follow [Stage 02 configuration](docs/operations/identity.md) to register a real 
 
 ## Database and data lifecycle
 
-Stage 03 adds the PostgreSQL schema for workflows/immutable versions, run/node/attempt state, connections/triggers, approvals, AI usage, evaluations and transactional outbox. These are storage contracts, not working execution/integration APIs. The existing audit stream is reused. See [schema](docs/architecture/persistence.md), [retention API](docs/api/data-lifecycle.md) and [migration/operator guidance](docs/operations/data-lifecycle.md).
+Stage 03 adds the PostgreSQL schema for workflows/immutable versions, run/node/attempt state, connections/triggers, approvals, AI usage, evaluations and transactional outbox. Stage 07 reuses the runtime tables and existing audit stream. See [schema](docs/architecture/persistence.md), [retention API](docs/api/data-lifecycle.md) and [migration/operator guidance](docs/operations/data-lifecycle.md).
 
 Retention is disabled until an owner explicitly configures it. Legal holds and unfinished work are preserved. Cleanup is a dry-run-by-default privileged operator CLI; no destructive HTTP endpoint exists. External artifact references block cleanup until a real storage adapter can handle their bytes.
 
@@ -75,3 +80,5 @@ Stage 04 adds tenant-scoped workflow validation and a versioned node catalog. Se
 Stage 05 adds typed node execution, deterministic built-ins and tenant-scoped HTTP egress. See the [node SDK](docs/architecture/node-sdk.md) and [egress configuration](docs/operations/node-egress.md).
 
 Stage 06 adds [workflow lifecycle APIs](docs/api/workflows.md) for revision-safe drafts, immutable releases, rollback, version diff, and portable import/export.
+
+Stage 07 adds [durable run APIs](docs/api/workflow-runs.md), [execution semantics](docs/architecture/workflow-orchestration.md), and an [orchestrator runbook](docs/operations/workflow-orchestration.md).

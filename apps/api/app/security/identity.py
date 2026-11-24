@@ -206,8 +206,12 @@ def authorize(
     db: Session, actor: Principal, organization_id: UUID, permission: str, *, lock: bool = False
 ) -> Role | None:
     if lock:
-        # Serialize membership changes and re-read grants after the organization lock.
-        db.scalar(select(Organization).where(Organization.id == organization_id).with_for_update())
+        # Serialize membership changes without blocking foreign-key checks from run transactions.
+        db.scalar(
+            select(Organization)
+            .where(Organization.id == organization_id)
+            .with_for_update(key_share=True)
+        )
     if actor.kind == "service":
         if actor.organization_id != organization_id:
             raise HTTPException(404)

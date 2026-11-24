@@ -23,18 +23,20 @@ Integration tests exercise downgrade/re-upgrade only in randomly named isolated 
 
 ## Choosing a startup mode
 
-`make up` starts the API, worker and web as well as PostgreSQL/Redis. Host commands are an alternative development mode. Before starting host copies, run `docker compose stop api worker web`, keep dependencies running with `docker compose up -d --wait postgres redis`, and follow the separate-terminal commands in the README. Stop host processes before switching back with `make up`.
+`make up` starts the API, orchestrator, worker and web as well as PostgreSQL/Redis. Host commands are an alternative development mode. Before starting host copies, run `docker compose stop api orchestrator worker web`, keep dependencies running with `docker compose up -d --wait postgres redis`, and follow the separate-terminal commands in the README. Stop host processes before switching back with `make up`.
 
 Every host Python command should use `uv run --env-file .env --frozen ...` from the repository root, or have configuration explicitly exported in that same terminal. Exported shell variables take precedence over `.env`; clear stale values if you previously configured another environment. Exporting variables in one terminal does not configure another.
 
 ## Health and troubleshooting
 
 - **Uvicorn: address already in use on port 8000.** Run `lsof -nP -iTCP:8000 -sTCP:LISTEN` and `docker compose ps`. If Compose owns the port, use its running API or stop the Docker application containers before starting host development. Avoid terminating an unknown process blindly.
-- **Celery: missing `database_url` / `redis_url`.** The current terminal has not loaded configuration. Use `uv run --env-file .env --frozen celery -A app.workers.celery_app:celery_app worker --hostname=agentforge@worker --queues=infrastructure --loglevel=WARNING`. Ensure `.env` exists and uses the host URLs from `.env.example`.
+- **Celery: missing `database_url` / `redis_url`.** The current terminal has not loaded configuration. Use `uv run --env-file .env --frozen celery -A app.workers.celery_app:celery_app worker --hostname=agentforge@worker --queues=infrastructure,workflow --loglevel=WARNING`. Ensure `.env` exists and uses the host URLs from `.env.example`.
 
 
-`docker compose ps -a` shows dependency and application health. `docker compose logs api worker migrate` provides startup diagnostics; inspect locally and sanitize before sharing. A PostgreSQL or Redis outage should make API readiness 503 while liveness remains 200. Worker health requires a reply from its exact node name. Broker failure prevents worker control ping from succeeding; PostgreSQL availability is separately measured by API readiness. Stage 01 does not validate application schema or run recovery.
+`docker compose ps -a` shows dependency and application health. `docker compose logs api orchestrator worker migrate` provides startup diagnostics; inspect locally and sanitize before sharing. A PostgreSQL or Redis outage should make API readiness 503 while liveness remains 200. Worker health requires a reply from its exact node name. Broker failure prevents worker control ping from succeeding; PostgreSQL availability is separately measured by API readiness. Stage 01 does not validate application schema or run recovery.
 
 If Docker is unavailable, install locked dependencies and run unit checks; these do not prove Compose readiness. Host PostgreSQL/Redis can exercise integration checks, but cannot prove Docker image builds. CI provides a separate full-stack boot gate. No AWS resources are created in Stage 01.
 
 Stage 03 rollback and privileged cleanup guidance: [data lifecycle operations](data-lifecycle.md). Downgrade to the identity baseline now also deletes all Stage 03 domain data.
+
+Stage 07 adds revision `0005_orchestration` and a dedicated daemon. See [orchestration configuration and rollback](workflow-orchestration.md).

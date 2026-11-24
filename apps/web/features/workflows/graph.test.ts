@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GraphEdge, Manifest, Port } from "./api";
-import { connect, edgeId, editorStore, newDraft, readGraph, withConnection, withoutConnections } from "./graph";
+import { connect, edgeId, editorStore, newDraft, readGraph, titleFor, withConnection, withoutConnections } from "./graph";
 
 const port = (name: string, type: Port["type"] = "json"): Port =>
   ({ name, type, outcome: "success", variadic: false });
@@ -28,6 +28,7 @@ describe("draft graph", () => {
   it("keeps position metadata and rejects unsupported input at the browser boundary", () => {
     const seed = graph();
     expect(readGraph(seed)).toEqual(seed);
+    expect(titleFor("constructor")).toBe("Constructor");
     expect(readGraph({ ...seed, schema_version: 2 })).toBeNull();
     expect(readGraph({ ...seed, nodes: [...seed.nodes, seed.nodes[0]] })).toBeNull();
     expect(readGraph({ ...seed, nodes: [{ ...seed.nodes[0], position: { x: Infinity, y: 0 } }] })).toBeNull();

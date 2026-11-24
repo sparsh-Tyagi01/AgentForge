@@ -94,4 +94,4 @@ Stage 09 adds [managed trigger APIs](docs/api/triggers.md), [durable acceptance 
 
 Stage 10 adds [execution debugger APIs](docs/api/execution-debugger.md), [ordered event storage](docs/architecture/execution-debugger.md), [SSE operations](docs/operations/execution-debugger.md), and a [delivery report](docs/operations/stage10-delivery.md).
 
-Stage 11 adds a browser workflow editor at /workflows. See the [editor runbook](docs/operations/workflow-editor.md).
+Stage 11 adds a browser workflow editor at /workflows. See the [editor runbook](docs/operations/workflow-editor.md) and [delivery report](docs/operations/stage11-delivery.md).

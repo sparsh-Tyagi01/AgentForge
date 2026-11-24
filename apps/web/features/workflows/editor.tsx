@@ -31,6 +31,8 @@ export function Editor({ org, workflow, draft, session, catalog, canEdit, canPub
   const [problem, setProblem] = useState<unknown>();
   const [notice, setNotice] = useState("");
   const [wireError, setWireError] = useState("");
+  const [paletteError, setPaletteError] = useState("");
+  const canvasToggle = useRef<HTMLButtonElement>(null);
   const [validation, setValidation] = useState<{ graph: Draft; issues: Issue[] }>();
   const [review, setReview] = useState(false);
   const [schemaMode, setSchemaMode] = useState<"node" | "workflow">("node");
@@ -68,16 +70,19 @@ export function Editor({ org, workflow, draft, session, catalog, canEdit, canPub
   function add(item: Manifest, position?: Position) {
     if (!editing || !item.executable || (!canPublish && item.capabilities.length > 0)) return;
     const latest = store.getState().graph;
-    if (latest.nodes.length >= 128) return setWireError("A workflow supports up to 128 nodes.");
+    if (latest.nodes.length >= 128) return setPaletteError("A workflow supports up to 128 nodes.");
     if (item.entry && latest.nodes.some((node) => getManifest(catalog, node)?.entry)) {
-      return setWireError("Remove the existing trigger before adding another.");
+      return setPaletteError("Remove the existing trigger before adding another.");
     }
     const id = `${item.type.split(".").at(-1)}_${crypto.randomUUID().slice(0, 8)}`;
     store.getState().commit((current) => ({
       ...current, nodes: [...current.nodes,
         { id, type: item.type, version: item.version, config: {}, position: position ?? nodePosition(current.nodes.length) }],
     }));
-    setSelected(id); setMobile("canvas"); setSchemaMode("node"); setWireError("");
+    setSelected(id); setMobile("canvas"); setSchemaMode("node"); setPaletteError("");
+    if (window.matchMedia("(max-width: 760px)").matches) {
+      requestAnimationFrame(() => canvasToggle.current?.focus());
+    }
   }
 
   function remove(ids: string[], edges: string[]) {
@@ -212,10 +217,11 @@ export function Editor({ org, workflow, draft, session, catalog, canEdit, canPub
     </section>}
     <nav className="mobile-panels" aria-label="Editor panels">
       {(["palette", "canvas", "inspector"] as const).map((panel) => <button key={panel}
+        ref={panel === "canvas" ? canvasToggle : undefined}
         className="button" aria-pressed={panel === mobile} onClick={() => setMobile(panel)}>{panel}</button>)}
     </nav>
     <div className="editor-grid" data-mobile={mobile}>
-      <Palette catalog={catalog} canAddExternal={canPublish} editing={editing} add={add} />
+      <Palette catalog={catalog} canAddExternal={canPublish} editing={editing} add={add} error={paletteError} />
       <Canvas graph={graph} catalog={catalog} activeNode={selected} setActiveNode={(id) => {
         setSelected(id); if (id) setSchemaMode("node");
       }} readOnly={!editing} add={add} wire={wire} move={move} remove={remove} invalid={invalid} />
@@ -268,8 +274,9 @@ const categories = [
   ["trigger", "Triggers"], ["data", "Data"], ["logic", "Logic"], ["http", "Actions"], ["control", "Control"],
 ];
 
-function Palette({ catalog, canAddExternal, editing, add }: {
+function Palette({ catalog, canAddExternal, editing, add, error }: {
   catalog: Manifest[]; canAddExternal: boolean; editing: boolean; add: (item: Manifest) => void;
+  error: string;
 }) {
   const [search, setSearch] = useState("");
   const items = catalog.filter((item) => item.executable && (canAddExternal || !item.capabilities.length)
@@ -278,6 +285,7 @@ function Palette({ catalog, canAddExternal, editing, add }: {
     <div className="pane-heading"><Icon name="plus" /><h2>Node palette</h2></div>
     <label className="palette-search"><Icon name="search" /><span className="sr-only">Search nodes</span>
       <input placeholder="Search nodes" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+    {error && <p className="field-error" role="alert">{error}</p>}
     {!items.length && <p className="muted">No matching nodes.</p>}
     {categories.map(([family, label]) => {
       const group = items.filter((item) => item.entry ? family === "trigger" : item.type.startsWith(`${family}.`));

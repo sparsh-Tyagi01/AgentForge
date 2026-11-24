@@ -10,7 +10,7 @@
   --primary-hover: #46268e;
   --error: #891b40;
   --good: #236247;
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-family: ui-sans-serif, system-ui, sans-serif;
 }
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; background: var(--workspace); color: var(--ink); font-size: 14px; }
@@ -103,6 +103,8 @@ label { display: grid; gap: 5px; font-weight: 650; }
 .canvas { position: relative; min-height: 520px; min-width: 0; height: 100%; background: #f3f0f8; }
 .canvas .react-flow__controls, .canvas .react-flow__minimap { border: 1px solid #ddd5eb; box-shadow: none; border-radius: 7px; overflow: hidden; }
 .canvas .react-flow__minimap { width: 152px; height: 104px; }
+.canvas .react-flow__controls-button:focus-visible { outline-offset: -3px; }
+.canvas .react-flow__node:focus-visible .graph-node { outline: 2px solid var(--primary); outline-offset: 3px; }
 .canvas .react-flow__edge-path { stroke: #7e6dad; stroke-width: 2; }.canvas .react-flow__edge.selected .react-flow__edge-path { stroke: var(--primary); stroke-width: 3; }
 .canvas .react-flow__handle { width: 10px; height: 10px; border: 2px solid #fff; background: #7863af; }
 .canvas .port-error { background: #ae3457; }.canvas .port-boolean { background: #87620b; }.canvas .port-object, .canvas .port-array { background: #268077; }.canvas .port-string { background: #2552a0; }

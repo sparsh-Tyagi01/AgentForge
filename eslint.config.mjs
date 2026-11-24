@@ -6,7 +6,10 @@ import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 
 export default defineConfig([
-  globalIgnores(["**/.next/**", "**/node_modules/**", "**/schema.d.ts", ".venv/**"]),
+  globalIgnores([
+    "**/.next/**", "**/node_modules/**", "**/schema.d.ts", ".venv/**",
+    "playwright-report/**", "test-results/**",
+  ]),
   js.configs.recommended,
   tseslint.configs.recommended,
   { languageOptions: { globals: { ...globals.node, ...globals.browser } } },

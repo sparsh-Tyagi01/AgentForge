@@ -107,10 +107,23 @@ test("viewer and server permissions agree and editor passes accessibility checks
   const desktop = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
   expect(desktop.violations.map(({ id, nodes }) => [id, nodes.map((node) => node.target)])).toEqual([]);
   if (process.env.AGENTFORGE_DESKTOP_CAPTURE) await page.screenshot({ path: process.env.AGENTFORGE_DESKTOP_CAPTURE });
+  await page.keyboard.press("Tab");
+  const focusedNode = page.getByRole("group", { name: "Manual trigger, start", exact: true });
+  await focusedNode.focus();
+  await expect(focusedNode.locator(".graph-node")).toHaveCSS("outline-width", "2px");
+  if (process.env.AGENTFORGE_NODE_FOCUS_CAPTURE) await page.screenshot({ path: process.env.AGENTFORGE_NODE_FOCUS_CAPTURE });
+  const zoom = page.getByRole("button", { name: /zoom in/i });
+  await zoom.focus();
+  await expect(zoom).toHaveCSS("outline-offset", "-3px");
+  if (process.env.AGENTFORGE_ZOOM_FOCUS_CAPTURE) await page.screenshot({ path: process.env.AGENTFORGE_ZOOM_FOCUS_CAPTURE });
   await page.setViewportSize({ width: 390, height: 850 });
   await page.getByRole("button", { name: "palette", exact: true }).click();
   await expect(page.getByRole("button", { name: "Add Delay" })).toBeVisible();
-  await page.getByRole("button", { name: "canvas", exact: true }).click();
+  await page.getByRole("button", { name: "Add Webhook trigger" }).press("Enter");
+  await expect(page.getByRole("complementary", { name: "Node palette" }).getByRole("alert"))
+    .toContainText("Remove the existing trigger");
+  await page.getByRole("button", { name: "Add Delay" }).press("Enter");
+  await expect(page.getByRole("button", { name: "canvas", exact: true })).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await expect.poll(async () => {
     const node = await page.getByRole("group", { name: "Manual trigger, start", exact: true }).boundingBox();

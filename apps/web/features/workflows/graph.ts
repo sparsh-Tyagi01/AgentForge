@@ -146,9 +146,12 @@ export function editorStore(initial: Draft) {
 }
 export type EditorStore = ReturnType<typeof editorStore>;
 
-export const titleFor = (type: string) => ({
+const nodeTitles: Record<string, string> = {
   "manual.trigger": "Manual trigger", "webhook.trigger": "Webhook trigger", "cron.trigger": "Schedule",
   "data.boolean_field": "Boolean field", "data.text_field": "Text field", "data.json_parse": "Parse JSON",
   "http.request": "HTTP request", "control.fail": "Fail run", "control.error": "Handle error",
-}[type] ?? type.split(".").at(-1)?.replace(/(^|_)([a-z])/g, (_, part, letter: string) =>
-  `${part ? " " : ""}${letter.toUpperCase()}`) ?? type);
+};
+
+export const titleFor = (type: string): string => Object.hasOwn(nodeTitles, type)
+  ? nodeTitles[type] : type.split(".").at(-1)?.replace(/(^|_)([a-z])/g, (_, part, letter: string) =>
+    `${part ? " " : ""}${letter.toUpperCase()}`) ?? type;

@@ -28,3 +28,5 @@ See the [generated OpenAPI contract](openapi.json) and [orchestrator operations]
 The recovery endpoint returns attempt status, last heartbeat, lease expiry, dead-letter identifiers and warning codes. `EXTERNAL_OUTCOME_UNKNOWN` means AgentForge could not verify the outcome of an external attempt. A cancellation can leave completed nodes, and a late report is discarded once ownership is lost. Recovery metadata is retained alongside its parent run.
 
 Replay requires `Idempotency-Key` and the source's exact published `version_id`. It accepts only terminal managed runs on unarchived workflows. Replay preserves the original event and version pin. For any external-capable graph, send `"acknowledge_side_effects": true` after reviewing warnings. The result identifies the new run and the source. A repeated request with the same key and body returns the same replay run ID. Current authorization and compile-time capability policy apply to new admissions. See [worker recovery operations](../operations/worker-recovery.md).
+
+For ordered timeline pages, resumable events and redacted artifacts, see the [execution debugger](execution-debugger.md).

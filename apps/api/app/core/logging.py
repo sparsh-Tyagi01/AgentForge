@@ -1,6 +1,7 @@
 import json
 import logging
 from datetime import UTC, datetime
+from uuid import UUID
 
 
 class JsonFormatter(logging.Formatter):
@@ -14,6 +15,18 @@ class JsonFormatter(logging.Formatter):
                 "request_id": getattr(record, "request_id", None),
                 "status_code": getattr(record, "status_code", None),
                 "dependency": getattr(record, "dependency", None),
+                **{
+                    field: str(value)
+                    for field in (
+                        "correlation_id",
+                        "organization_id",
+                        "run_id",
+                        "workflow_version_id",
+                        "node_run_id",
+                        "attempt_id",
+                    )
+                    if isinstance(value := getattr(record, field, None), UUID)
+                },
             }
         )
 

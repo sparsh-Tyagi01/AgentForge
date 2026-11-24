@@ -26,3 +26,5 @@ Stage 03 persistence and lifecycle contracts: [schema](persistence.md), [ADR 000
 Stage 07 scheduling and state ownership: [workflow orchestration](workflow-orchestration.md).
 
 Stage 09 trigger transaction and scheduler: [durable trigger acceptance](trigger-subsystem.md).
+
+Stage 10 debugger and SSE design: [execution debugger](execution-debugger.md).

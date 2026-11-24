@@ -49,6 +49,8 @@ class Claim:
     version: str
     config: JsonObject
     rejection: ErrorCode | None
+    correlation_id: UUID
+    workflow_version_id: UUID
 
 
 TASK_TIME_LIMIT = 30
@@ -140,7 +142,15 @@ def claim(db: Session, message: Delivery, *, lease_seconds: int = 12) -> Claim |
         rejection = "UNAUTHORIZED"
     elif node.resolved_inputs is None:
         rejection = "INVALID_INPUT"
-    return Claim(ctx, spec.type, spec.version, config, rejection)
+    return Claim(
+        ctx,
+        spec.type,
+        spec.version,
+        config,
+        rejection,
+        run.correlation_id or run.id,
+        run.workflow_version_id,
+    )
 
 
 def owned_attempt(
@@ -255,6 +265,15 @@ def execute_delivery(engine: Engine, settings: Settings, message: Delivery) -> N
         claimed = claim(db, message, lease_seconds=settings.workflow_lease_seconds)
     if claimed is None:
         return
+    identifiers = {
+        "correlation_id": claimed.correlation_id,
+        "organization_id": message.organization_id,
+        "run_id": message.run_id,
+        "workflow_version_id": claimed.workflow_version_id,
+        "node_run_id": message.node_run_id,
+        "attempt_id": claimed.context.attempt_id,
+    }
+    log.info("workflow_attempt_claimed", extra=identifiers)
     result: NodeResult | None
     if claimed.rejection is None:
         result = asyncio.run(execute_with_heartbeat(engine, settings, message, claimed))
@@ -262,4 +281,6 @@ def execute_delivery(engine: Engine, settings: Settings, message: Delivery) -> N
         result = Failed(error=NodeError(code=claimed.rejection))
     if result is not None:
         with Session(engine) as db, db.begin():
-            report(db, message, claimed.context.attempt_id, result)
+            recorded = report(db, message, claimed.context.attempt_id, result)
+        if recorded:
+            log.info("workflow_attempt_result_recorded", extra=identifiers)

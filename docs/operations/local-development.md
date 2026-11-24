@@ -44,3 +44,5 @@ Stage 07 adds revision `0005_orchestration` and a dedicated daemon. See [orchest
 Stage 08 adds revision `0006_worker_recovery`, a dedicated external worker queue and validated lease settings. See [worker recovery operations](worker-recovery.md).
 
 Stage 09 adds revision `0007_triggers` and the PostgreSQL scheduler. See [trigger operations](triggers.md).
+
+Stage 10 adds revision `0008_run_timeline` and the resumable event stream. See [SSE operations](execution-debugger.md).

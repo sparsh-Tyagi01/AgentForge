@@ -306,6 +306,7 @@ class WorkflowRun(TenantEntity, Base):
     workflow_version_id: Mapped[UUID] = mapped_column(Uuid)
     trigger_id: Mapped[UUID | None] = mapped_column(Uuid)
     replayed_from_run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    correlation_id: Mapped[UUID | None] = mapped_column(Uuid)
     plan_jsonb: Mapped[JsonObject | None] = mapped_column(
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
     )
@@ -429,6 +430,114 @@ class NodeAttempt(TenantEntity, Base):
     result_jsonb: Mapped[JsonObject | None] = mapped_column(
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
     )
+
+
+class RunDebugArtifact(TenantEntity, Base):
+    __tablename__ = "run_debug_artifacts"
+    __table_args__ = tenant_args(
+        "run_debug_artifacts",
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "node_run_id", "attempt_id"],
+            [
+                "node_attempts.organization_id",
+                "node_attempts.run_id",
+                "node_attempts.node_run_id",
+                "node_attempts.id",
+            ],
+            name="fk_debug_artifact_attempt",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "organization_id",
+            "run_id",
+            "node_run_id",
+            "attempt_id",
+            "id",
+            name="uq_debug_artifact_binding",
+        ),
+        UniqueConstraint(
+            "organization_id", "attempt_id", "kind", name="uq_debug_artifact_attempt_kind"
+        ),
+        CheckConstraint(
+            "kind IN ('input','output') AND field_count BETWEEN 0 AND 65536 "
+            "AND size_bucket IN ('small','medium','large')",
+            name="ck_debug_artifact_summary",
+        ),
+    )
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    node_run_id: Mapped[UUID] = mapped_column(Uuid)
+    attempt_id: Mapped[UUID] = mapped_column(Uuid)
+    kind: Mapped[str] = mapped_column(String(8))
+    field_count: Mapped[int] = mapped_column(Integer)
+    size_bucket: Mapped[str] = mapped_column(String(8))
+
+
+class RunTimelineEvent(Base):
+    __tablename__ = "run_timeline_events"
+    __table_args__ = (
+        tenant_fk("workflow_runs", "run_id", delete="CASCADE", name="fk_timeline_run"),
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "node_run_id"],
+            ["node_runs.organization_id", "node_runs.run_id", "node_runs.id"],
+            name="fk_timeline_node",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "node_run_id", "attempt_id"],
+            [
+                "node_attempts.organization_id",
+                "node_attempts.run_id",
+                "node_attempts.node_run_id",
+                "node_attempts.id",
+            ],
+            name="fk_timeline_attempt",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "node_run_id", "attempt_id", "artifact_id"],
+            [
+                "run_debug_artifacts.organization_id",
+                "run_debug_artifacts.run_id",
+                "run_debug_artifacts.node_run_id",
+                "run_debug_artifacts.attempt_id",
+                "run_debug_artifacts.id",
+            ],
+            name="fk_timeline_artifact",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("sequence >= 1", name="ck_timeline_sequence"),
+        CheckConstraint(
+            "(kind = 'run.status' AND node_run_id IS NULL AND attempt_id IS NULL "
+            "AND artifact_id IS NULL AND status IN "
+            "('PENDING','RUNNING','WAITING','COMPLETED','FAILED','CANCELLED','TIMED_OUT')) OR "
+            "(kind = 'run.cancel_requested' AND node_run_id IS NULL AND attempt_id IS NULL "
+            "AND artifact_id IS NULL AND status = 'REQUESTED') OR "
+            "(kind = 'node.status' AND node_run_id IS NOT NULL AND attempt_id IS NULL "
+            "AND artifact_id IS NULL AND status IN ('PENDING','READY','QUEUED','RUNNING','WAITING',"
+            "'WAITING_APPROVAL','COMPLETED','FAILED','SKIPPED','CANCELLED')) OR "
+            "(kind = 'attempt.status' AND node_run_id IS NOT NULL AND attempt_id IS NOT NULL "
+            "AND status IN ('RUNNING','COMPLETED','FAILED','CANCELLED','TIMED_OUT','UNKNOWN'))",
+            name="ck_timeline_status_binding",
+        ),
+        CheckConstraint(
+            "error_code IS NULL OR (kind = 'attempt.status' AND error_code IN ("
+            "'UNKNOWN_NODE','INVALID_CONFIG','INVALID_INPUT','INVALID_OUTPUT','UNAUTHORIZED',"
+            "'DEADLINE_EXCEEDED','TIMEOUT','ATTEMPT_LIMIT','NODE_FAILED','INVALID_VALUE',"
+            "'EGRESS_DENIED','HTTP_UNAVAILABLE','HTTP_REJECTED','HTTP_INVALID_RESPONSE','INTERNAL_ERROR'))",
+            name="ck_timeline_error_code",
+        ),
+        Index("ix_timeline_node_sequence", "organization_id", "run_id", "node_run_id", "sequence"),
+    )
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    sequence: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    node_run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    attempt_id: Mapped[UUID | None] = mapped_column(Uuid)
+    artifact_id: Mapped[UUID | None] = mapped_column(Uuid)
+    kind: Mapped[str] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(24))
+    error_code: Mapped[str | None] = mapped_column(String(32))
 
 
 class RunDeadLetter(TenantEntity, Base):
@@ -744,6 +853,8 @@ TENANT_TABLES = (
     WorkflowRun,
     NodeRun,
     NodeAttempt,
+    RunDebugArtifact,
+    RunTimelineEvent,
     RunDeadLetter,
     PolicyVersion,
     Approval,

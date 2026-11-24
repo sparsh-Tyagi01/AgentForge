@@ -16,6 +16,8 @@ from app.core.config import Settings, get_settings
 from app.core.contracts import ErrorDetail, ErrorResponse
 from app.core.dependencies import DependencyProbe, InfrastructureProbe
 from app.core.logging import configure_logging
+from app.modules.debugger.routes import router as debugger_router
+from app.modules.debugger.stream import StreamBudget
 from app.modules.identity.oidc import OIDCClient
 from app.modules.identity.routes import router as identity_router
 from app.modules.lifecycle.routes import router as lifecycle_router
@@ -52,7 +54,7 @@ def create_app(
 
     application = FastAPI(
         title="AgentForge API",
-        version="0.9.0",
+        version="0.10.0",
         lifespan=lifespan,
         description=(
             "AgentForge infrastructure and identity API. "
@@ -67,6 +69,7 @@ def create_app(
     application.state.identity_settings = identity_settings
     application.state.identity_engine = identity_engine
     application.state.oidc_client = oidc_client
+    application.state.debugger_budget = StreamBudget()
 
     @application.exception_handler(IntegrityError)
     async def integrity_error(request: Request, exc: IntegrityError) -> JSONResponse:
@@ -116,7 +119,7 @@ def create_app(
             logger.error("unhandled_error", extra={"request_id": request.state.request_id})
             response = error_response(request, 500, "internal_error", "Internal server error")
         response.headers["X-Request-ID"] = request.state.request_id
-        response.headers["Cache-Control"] = "no-store"
+        response.headers.setdefault("Cache-Control", "no-store")
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         logger.info(
@@ -135,6 +138,7 @@ def create_app(
     application.include_router(workflows_router, prefix="/api/v1")
     application.include_router(runs_router, prefix="/api/v1")
     application.include_router(triggers_router, prefix="/api/v1")
+    application.include_router(debugger_router, prefix="/api/v1")
     return application
 
 

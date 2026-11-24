@@ -2,7 +2,7 @@
 
 import json
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -102,7 +102,9 @@ def admit(
     plan_data["canonical_json"] = ""  # immutable source already lives in the version row
     if len(json.dumps(plan_data)) > 1048576:
         raise HTTPException(422)
+    request_id = db.info.get("request_id")
     run = WorkflowRun(
+        correlation_id=UUID(request_id) if isinstance(request_id, str) else uuid4(),
         organization_id=access.organization_id,
         workflow_id=workflow.id,
         workflow_version_id=version.id,

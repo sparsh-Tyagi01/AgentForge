@@ -30,6 +30,11 @@ jobs:
       - run: cp .env.example .env
       - name: Boot the complete local environment
         run: docker compose up --build -d --wait --wait-timeout 240
+      - name: Verify the installed container contract
+        run: |
+          docker compose exec -T api python -c 'import json; from app.main import app; print(json.dumps(app.openapi()))' > /tmp/agentforge-container-openapi.json
+          uv run --frozen python scripts/check_container_contract.py /tmp/agentforge-container-openapi.json
+          docker compose exec -T api python -m app.modules.lifecycle.cli --help
       - name: Verify real infrastructure and reversible migration
         run: |
           set -a

@@ -6,7 +6,8 @@ COPY pyproject.toml uv.lock ./
 COPY apps/api/app apps/api/app
 COPY apps/api/alembic apps/api/alembic
 COPY apps/api/alembic.ini apps/api/alembic.ini
-RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-editable && useradd --uid 10001 --create-home agentforge
+COPY scripts/verify_python_package.py scripts/verify_python_package.py
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-editable && .venv/bin/python scripts/verify_python_package.py && useradd --uid 10001 --create-home agentforge
 ENV PATH="/srv/agentforge/.venv/bin:$PATH"
 USER 10001
 EXPOSE 8000

@@ -96,4 +96,4 @@ Stage 10 adds [execution debugger APIs](docs/api/execution-debugger.md), [ordere
 
 Stage 11 adds a browser workflow editor at /workflows. See the [editor runbook](docs/operations/workflow-editor.md) and [delivery report](docs/operations/stage11-delivery.md).
 
-Stage 12 adds tenant-scoped Gmail OAuth connections and AWS Secrets Manager credential storage. See the [connection API](docs/api/connections.md), [operations runbook](docs/operations/integration-connections.md) and [architecture decision](docs/architecture/adr/0006-oauth-connections-and-vault.md).
+Stage 12 adds tenant-scoped Gmail OAuth connections and AWS Secrets Manager credential storage. See the [connection API](docs/api/connections.md), [operations runbook](docs/operations/integration-connections.md), [architecture decision](docs/architecture/adr/0006-oauth-connections-and-vault.md) and [delivery report](docs/operations/stage12-delivery.md).

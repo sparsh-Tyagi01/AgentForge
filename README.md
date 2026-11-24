@@ -73,3 +73,5 @@ Stage 03 acceptance evidence and complete change inventory: [delivery report](do
 Stage 04 adds tenant-scoped workflow validation and a versioned node catalog. See the [compiler API](docs/api/workflow-compiler.md) and [graph semantics](docs/architecture/workflow-compiler.md).
 
 Stage 05 adds typed node execution, deterministic built-ins and tenant-scoped HTTP egress. See the [node SDK](docs/architecture/node-sdk.md) and [egress configuration](docs/operations/node-egress.md).
+
+Stage 06 adds [workflow lifecycle APIs](docs/api/workflows.md) for revision-safe drafts, immutable releases, rollback, version diff, and portable import/export.

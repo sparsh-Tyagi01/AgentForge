@@ -1,0 +1,11 @@
+# Workflow lifecycle storage and deployment
+
+Stage 06 uses the Stage 03 `workflows`, `workflow_versions`, `idempotency_records` and audit tables. Existing composite foreign keys, RLS, version immutability, draft revision checks and run pinning remain in force. Application release 0.6.0 adds no schema migration or dependency.
+
+Workflow mutations verify a current organization membership before setting transaction-local tenant context. They use the organization lock shared with membership changes and a workflow row lock before checking the revision. Writes, idempotency records and audit entries commit together. Audit metadata includes the request ID, actor, workflow and revision, plus version IDs for publication and rollback. It contains no graph data. Unpublished workflows with references are protected by the existing foreign keys. Archive is the supported way to remove published workflows from the active list.
+
+The compiler is the publish gate for exact node versions, graph semantics and current capability policy. Publication uses the existing PostgreSQL graph hash. Rollback creates an append-only successor and restores the selected draft graph in the same transaction. A concurrent editor or publisher using a stale revision receives 409. The schema's immutable run pin makes publishing and rollback independent of runs already admitted. Execution and trigger dispatch remain separate stages.
+
+Operations use the existing OIDC, CSRF and database settings and the Stage 05 HTTP allowlist. Apply the release through the existing Compose build or normal deployment. Roll back the application and generated client while keeping schema revision `0004_persistence`. Published snapshots and draft data stay in that schema. Audit and idempotency records continue to follow the configured retention policy. For idempotency, records are eligible for existing generic cleanup after one day.
+
+The Stage 03 empty draft and partial version fixtures remain readable. The API fills missing draft envelope fields on read using stored metadata. Legacy version reads return the stored graph and hash. A legacy snapshot must pass current strict validation before it can be released through rollback. Where a historical snapshot lacks a workflow name, rollback uses the current stored name.

@@ -10,6 +10,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy import select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.core.config import Settings
 from app.modules.identity.schemas import Role
 from app.modules.lifecycle.service import tenant_context
 from app.modules.persistence.models import Connection
@@ -149,15 +150,22 @@ def validate(
     response: Response,
     request: Request,
 ) -> CompilationResult:
+    result = compile_for_actor(graph, organization_id, role, db, auth_settings(request))
+    if not result.valid:
+        response.status_code = 422
+    return result
+
+
+def compile_for_actor(
+    graph: WorkflowV1, organization_id: UUID, role: Role, db: DB, settings: Settings
+) -> CompilationResult:
     checked: dict[tuple[str, str, tuple[str, ...]], bool] = {}
 
     def allow(manifest: Manifest, connection_id: str) -> bool:
         if role not in {"owner", "admin"}:
             return False
         if manifest.capability == HTTP_READ:
-            return host_allowed(
-                auth_settings(request).http_egress_hosts, organization_id, connection_id
-            )
+            return host_allowed(settings.http_egress_hosts, organization_id, connection_id)
         if manifest.provider is None:
             return False
         key = (connection_id, manifest.provider, manifest.scopes)
@@ -179,7 +187,4 @@ def validate(
             )
         return checked[key]
 
-    result = compile_workflow(graph, allow=allow)
-    if not result.valid:
-        response.status_code = 422
-    return result
+    return compile_workflow(graph, allow=allow)

@@ -5,10 +5,11 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Annotated, Literal
 
-from pydantic import Field, JsonValue, StringConstraints
+from pydantic import Field, JsonValue, StringConstraints, field_validator
 
 from app.core.contracts import Contract
 from app.modules.workflows.schemas import REFERENCE_PATTERN, Outcome, PortType
+from app.security.egress import HTTP_READ, https_target
 
 
 class EmptyConfig(Contract):
@@ -40,6 +41,46 @@ class GitHubConfig(Contract):
     ]
 
 
+class ConstantConfig(Contract):
+    value: JsonValue
+
+
+class TransformConfig(Contract):
+    operation: Literal["trim", "length", "keys"]
+
+
+CaseKey = Annotated[str, StringConstraints(min_length=1, max_length=128)]
+
+
+class SwitchConfig(Contract):
+    cases: tuple[CaseKey, ...] = Field(min_length=1, max_length=4, strict=False)
+
+    @field_validator("cases")
+    @classmethod
+    def unique_cases(cls, cases: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(cases)) != len(cases):
+            raise ValueError("Switch cases must be unique")
+        return cases
+
+
+class HttpConfig(Contract):
+    url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, url: str) -> str:
+        https_target(url)
+        return url
+
+
+SWITCH_CASES: tuple[Literal["case0", "case1", "case2", "case3"], ...] = (
+    "case0",
+    "case1",
+    "case2",
+    "case3",
+)
+
+
 @dataclass(frozen=True)
 class Port:
     name: str
@@ -60,14 +101,18 @@ class Manifest:
     scopes: tuple[str, ...] = ()
     timeout_seconds: int = 5
     version: str = "1"
+    max_attempts: int = 1
+    retry_delay_seconds: int = 0
+    executable: bool = True
 
 
 ERROR = Port("error", "error", "error")
 EVENT = Port("event", "object")
+MANUAL_INGRESS = (EVENT,)
 MANIFESTS = (
     Manifest("manual.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
-    Manifest("webhook.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
-    Manifest("cron.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
+    Manifest("webhook.trigger", EmptyConfig, outputs=(EVENT,), entry=True, executable=False),
+    Manifest("cron.trigger", EmptyConfig, outputs=(EVENT,), entry=True, executable=False),
     Manifest(
         "github.pr_trigger",
         GitHubConfig,
@@ -76,6 +121,7 @@ MANIFESTS = (
         capability="github.events.read",
         provider="github",
         scopes=("pull_requests:read",),
+        executable=False,
     ),
     Manifest(
         "github.read_pr",
@@ -85,6 +131,7 @@ MANIFESTS = (
         capability="github.pull_requests.read",
         provider="github",
         scopes=("pull_requests:read",),
+        executable=False,
         timeout_seconds=30,
     ),
     Manifest(
@@ -119,6 +166,32 @@ MANIFESTS = (
     Manifest(
         "control.error", EmptyConfig, (Port("input", "error"),), (Port("output", "object"), ERROR)
     ),
+    Manifest(
+        "data.constant", ConstantConfig, (Port("input", "json"),), (Port("output", "json"), ERROR)
+    ),
+    Manifest(
+        "data.transform", TransformConfig, (Port("input", "json"),), (Port("output", "json"), ERROR)
+    ),
+    Manifest(
+        "logic.switch",
+        SwitchConfig,
+        (Port("selector", "string"), Port("input", "json")),
+        (
+            *tuple(Port(case, "json", case) for case in SWITCH_CASES),
+            Port("default", "json", "default"),
+            ERROR,
+        ),
+    ),
+    Manifest(
+        "http.request",
+        HttpConfig,
+        outputs=(Port("output", "json"), ERROR),
+        inputs=(Port("input", "json"),),
+        capability=HTTP_READ,
+        timeout_seconds=10,
+        max_attempts=2,
+        retry_delay_seconds=2,
+    ),
 )
 REGISTRY = MappingProxyType({(manifest.type, manifest.version): manifest for manifest in MANIFESTS})
 
@@ -143,7 +216,10 @@ class NodeDescription(Contract):
     credential_provider: str | None
     required_scopes: tuple[str, ...]
     timeout_seconds: int
-    max_attempts: Literal[1] = 1
+    max_attempts: int = Field(default=1, ge=1, le=3)
+    retry_delay_seconds: int = 0
+    executable: bool = True
+    ingress_schema: dict[str, JsonValue] | None = None
     side_effect: Literal["none", "read"]
 
 
@@ -207,5 +283,11 @@ def describe(manifest: Manifest) -> NodeDescription:
         credential_provider=manifest.provider,
         required_scopes=manifest.scopes,
         timeout_seconds=manifest.timeout_seconds,
-        side_effect="read" if manifest.provider else "none",
+        max_attempts=manifest.max_attempts,
+        retry_delay_seconds=manifest.retry_delay_seconds,
+        executable=manifest.executable,
+        ingress_schema=port_object_schema(MANUAL_INGRESS)
+        if manifest.type == "manual.trigger"
+        else None,
+        side_effect="read" if manifest.capability else "none",
     )

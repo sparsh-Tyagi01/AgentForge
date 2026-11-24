@@ -209,3 +209,27 @@ def test_manifest_schemas_distinguish_variadic_inputs_and_exclusive_outputs():
     variants = condition.output_schema["oneOf"]
     assert [variant["required"] for variant in variants] == [["true"], ["false"], ["error"]]
     assert condition.config_schema["properties"]["predicate"]["type"] == "string"
+
+
+def test_switch_selectable_ports_are_configured_and_analyzed():
+    graph = entry()
+    graph["nodes"] += [
+        node("selector", "data.text_field", field="key"),
+        node("switch", "logic.switch", cases=["small"]),
+        node("case", "data.constant", value=10),
+        node("fallback", "data.transform", operation="length"),
+    ]
+    graph["edges"] = [
+        edge("trigger", "event", "selector"),
+        edge("trigger", "event", "switch"),
+        edge("selector", "output", "switch", "selector"),
+        edge("switch", "case0", "case"),
+        edge("switch", "default", "fallback"),
+    ]
+    plan = compile_doc(graph).plan
+    assert plan is not None
+    branches = {branch.selected_port: branch.possible_nodes for branch in plan.branches}
+    assert "case" in branches["case0"] and "fallback" not in branches["case0"]
+    assert "fallback" in branches["default"] and "case" not in branches["default"]
+    graph["edges"][3]["source_port"] = "case1"
+    assert compile_doc(graph).errors[0].code == "unknown_port"

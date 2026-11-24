@@ -31,3 +31,9 @@ Bad JSON or schema violations return 400 or 422. Graph violations return 422. An
 ```
 
 The checked-in [workflow JSON Schema](../../packages/workflow-schemas/workflow-v1.schema.json) describes the document envelope. Use the catalog to validate each node's config and the compiler for graph-wide checks. Generated TypeScript types are in the API client package. Run `make contracts` to regenerate the artifacts.
+
+## Stage 05 catalog additions
+
+The same routes now advertise constants, deterministic transforms, switches and the HTTP read action. Catalog responses add retry metadata, runtime availability and an optional ingress schema. Existing node versions retain their port and config definitions. Switch branch projections may include `case0` through `case3` and `default`.
+
+HTTP compilation requires an owner or admin and the tenant hostname allowlist. For the runtime contract and configuration, see the [node SDK](../architecture/node-sdk.md) and [node HTTP egress](../operations/node-egress.md).

@@ -4,6 +4,7 @@ x-api: &api
     context: .
     dockerfile: infrastructure/docker/api.Dockerfile
   environment: &api-env
+    AGENTFORGE_HTTP_EGRESS_HOSTS: ${AGENTFORGE_HTTP_EGRESS_HOSTS:-}
     AGENTFORGE_ENVIRONMENT: ${AGENTFORGE_ENVIRONMENT:-local}
     AGENTFORGE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB}
     AGENTFORGE_REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379/0

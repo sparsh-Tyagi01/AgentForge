@@ -9,7 +9,8 @@ NodeType = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.]{0,95}$")]
 Version = Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,5}$")]
 PortType = Literal["json", "object", "array", "string", "boolean", "integer", "error"]
 Join = Literal["all_required", "all_active", "any_success"]
-Outcome = Literal["success", "true", "false", "error"]
+BranchPort = Literal["true", "false", "case0", "case1", "case2", "case3", "default"]
+Outcome = Literal["success", "error", BranchPort]
 MAX_NODES = 128
 MAX_EDGES = 512
 MAX_BODY_BYTES = 256 * 1024
@@ -78,7 +79,7 @@ class NodePlan(Contract):
 
 class Branch(Contract):
     node_id: str
-    selected_port: Literal["true", "false"]
+    selected_port: BranchPort
     possible_nodes: tuple[str, ...]
 
 

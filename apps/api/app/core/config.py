@@ -1,9 +1,12 @@
 from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.security.egress import HOSTNAME
 
 
 class Settings(BaseSettings):
@@ -19,6 +22,18 @@ class Settings(BaseSettings):
     database_url: SecretStr
     redis_url: SecretStr
     dependency_timeout_seconds: float = Field(default=2.0, ge=0.1, le=10.0, allow_inf_nan=False)
+
+    http_egress_hosts: dict[UUID, tuple[str, ...]] = Field(default_factory=dict)
+
+    @field_validator("http_egress_hosts")
+    @classmethod
+    def valid_http_hosts(cls, rules: dict[UUID, tuple[str, ...]]) -> dict[UUID, tuple[str, ...]]:
+        if any(
+            len(hosts) > 100 or any(not HOSTNAME.fullmatch(host) for host in hosts)
+            for hosts in rules.values()
+        ):
+            raise ValueError("HTTP egress rules require exact lowercase DNS names")
+        return rules
 
     oidc_enabled: bool = False
     oidc_issuer: str = ""

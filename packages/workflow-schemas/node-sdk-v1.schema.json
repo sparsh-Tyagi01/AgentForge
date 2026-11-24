@@ -1,0 +1,266 @@
+{
+  "$defs": {
+    "Completed": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_refs": {
+          "default": [],
+          "items": {
+            "pattern": "^artifact://[0-9a-f-]{36}/[0-9a-f-]{36}$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Artifact Refs",
+          "type": "array"
+        },
+        "outcome": {
+          "default": "success",
+          "enum": [
+            "success",
+            "error",
+            "true",
+            "false",
+            "case0",
+            "case1",
+            "case2",
+            "case3",
+            "default"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "outputs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Outputs",
+          "type": "object"
+        },
+        "status": {
+          "const": "completed",
+          "default": "completed",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outputs"
+      ],
+      "title": "Completed",
+      "type": "object"
+    },
+    "Failed": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/NodeError"
+        },
+        "retry_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retry At"
+        },
+        "status": {
+          "const": "failed",
+          "default": "failed",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "title": "Failed",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "NodeContext": {
+      "additionalProperties": false,
+      "description": "Constructed by trusted runtime code after loading tenant-owned run state.",
+      "properties": {
+        "attempt_id": {
+          "format": "uuid",
+          "title": "Attempt Id",
+          "type": "string"
+        },
+        "attempt_number": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 1,
+          "title": "Attempt Number",
+          "type": "integer"
+        },
+        "capability_grants": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Capability Grants",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "deadline": {
+          "format": "date-time",
+          "title": "Deadline",
+          "type": "string"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Inputs",
+          "type": "object"
+        },
+        "node_id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Node Id",
+          "type": "string"
+        },
+        "organization_id": {
+          "format": "uuid",
+          "title": "Organization Id",
+          "type": "string"
+        },
+        "resume_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resume At"
+        },
+        "run_id": {
+          "format": "uuid",
+          "title": "Run Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "node_id",
+        "attempt_id",
+        "organization_id",
+        "deadline",
+        "inputs"
+      ],
+      "title": "NodeContext",
+      "type": "object"
+    },
+    "NodeError": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "UNKNOWN_NODE",
+            "INVALID_CONFIG",
+            "INVALID_INPUT",
+            "INVALID_OUTPUT",
+            "UNAUTHORIZED",
+            "DEADLINE_EXCEEDED",
+            "TIMEOUT",
+            "ATTEMPT_LIMIT",
+            "NODE_FAILED",
+            "INVALID_VALUE",
+            "EGRESS_DENIED",
+            "HTTP_UNAVAILABLE",
+            "HTTP_REJECTED",
+            "HTTP_INVALID_RESPONSE",
+            "INTERNAL_ERROR"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "reason_code": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason Code"
+        },
+        "retryable": {
+          "default": false,
+          "title": "Retryable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "title": "NodeError",
+      "type": "object"
+    },
+    "Waiting": {
+      "additionalProperties": false,
+      "properties": {
+        "resume_at": {
+          "format": "date-time",
+          "title": "Resume At",
+          "type": "string"
+        },
+        "status": {
+          "const": "waiting",
+          "default": "waiting",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "resume_at"
+      ],
+      "title": "Waiting",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "context": {
+      "$ref": "#/$defs/NodeContext"
+    },
+    "result": {
+      "discriminator": {
+        "mapping": {
+          "completed": "#/$defs/Completed",
+          "failed": "#/$defs/Failed",
+          "waiting": "#/$defs/Waiting"
+        },
+        "propertyName": "status"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Completed"
+        },
+        {
+          "$ref": "#/$defs/Waiting"
+        },
+        {
+          "$ref": "#/$defs/Failed"
+        }
+      ]
+    }
+  },
+  "required": [
+    "context",
+    "result"
+  ],
+  "type": "object"
+}

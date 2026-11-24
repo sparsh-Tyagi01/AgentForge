@@ -17,7 +17,7 @@
     "test": "vitest run",
     "build": "npm run build --workspace @agentforge/web",
     "contracts:generate": "openapi-typescript docs/api/openapi.json -o packages/api-client/src/schema.d.ts",
-    "contracts:check": "npm run contracts:generate && git diff --exit-code -- docs/api/openapi.json packages/api-client/src/schema.d.ts packages/workflow-schemas/workflow-v1.schema.json"
+    "contracts:check": "npm run contracts:generate && git diff --exit-code -- docs/api/openapi.json packages/api-client/src/schema.d.ts packages/workflow-schemas/workflow-v1.schema.json packages/workflow-schemas/node-sdk-v1.schema.json"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

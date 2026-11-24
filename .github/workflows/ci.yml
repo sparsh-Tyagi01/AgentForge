@@ -25,7 +25,7 @@ jobs:
       - run: uv sync --frozen
       - run: npm ci --ignore-scripts
       - run: make lint typecheck test
-      - run: make contracts && git diff --exit-code -- docs/api/openapi.json packages/api-client/src/schema.d.ts packages/workflow-schemas/workflow-v1.schema.json
+      - run: make contracts && git diff --exit-code -- docs/api/openapi.json packages/api-client/src/schema.d.ts packages/workflow-schemas/workflow-v1.schema.json packages/workflow-schemas/node-sdk-v1.schema.json
       - run: make build
       - run: cp .env.example .env
       - name: Boot the complete local environment

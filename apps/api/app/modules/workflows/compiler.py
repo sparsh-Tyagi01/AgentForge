@@ -11,13 +11,21 @@ from typing import cast
 from pydantic import ValidationError
 
 from app.modules.persistence.validation import CredentialMaterialError, validate_credential_free
-from app.modules.workflows.registry import REGISTRY, Manifest, Port
+from app.modules.workflows.registry import (
+    REGISTRY,
+    SWITCH_CASES,
+    HttpConfig,
+    Manifest,
+    Port,
+    SwitchConfig,
+)
 from app.modules.workflows.schemas import (
     MAX_DEPTH,
     MAX_FAN_IN,
     REFERENCE_PATTERN,
     Binding,
     Branch,
+    BranchPort,
     CompilationResult,
     CompiledWorkflow,
     ExecutionLimits,
@@ -37,6 +45,7 @@ class ResolvedNode:
     manifest: Manifest
     join: Join
     timeout_seconds: int
+    branches: tuple[BranchPort, ...]
 
 
 def compatible(source: Port, target: Port) -> bool:
@@ -129,12 +138,12 @@ def compile_workflow(graph: WorkflowV1, *, allow: CapabilityCheck) -> Compilatio
                 )
             continue
         if manifest.capability:
-            connection = parsed.model_dump()["connection_id"]
-            if not allow(manifest, connection):
+            authorization_field = "url" if isinstance(parsed, HttpConfig) else "connection_id"
+            if not allow(manifest, parsed.model_dump()[authorization_field]):
                 issue(
                     "unauthorized_node",
-                    path + "/config/connection_id",
-                    "Required capability or connection is unavailable",
+                    path + "/config/" + authorization_field,
+                    "Required capability or destination is unavailable",
                 )
         join: Join = "all_required"
         if node.type == "logic.merge":
@@ -144,7 +153,12 @@ def compile_workflow(graph: WorkflowV1, *, allow: CapabilityCheck) -> Compilatio
             timeout = int(parsed.model_dump()["seconds"])
             if timeout > graph.settings.timeout_seconds:
                 issue("timeout_limit", path + "/config/seconds", "Delay exceeds workflow deadline")
-        resolved[node.id] = ResolvedNode(manifest, join, timeout)
+        branch_ports: tuple[BranchPort, ...] = ()
+        if node.type == "logic.condition":
+            branch_ports = ("true", "false")
+        if isinstance(parsed, SwitchConfig):
+            branch_ports = (*SWITCH_CASES[: len(parsed.cases)], "default")
+        resolved[node.id] = ResolvedNode(manifest, join, timeout, branch_ports)
         if manifest.entry:
             entries.append(node.id)
     if len(entries) != 1:
@@ -165,6 +179,8 @@ def compile_workflow(graph: WorkflowV1, *, allow: CapabilityCheck) -> Compilatio
             continue
         output = next((p for p in source.manifest.outputs if p.name == edge.source_port), None)
         input_port = next((p for p in target.manifest.inputs if p.name == edge.target_port), None)
+        if output is not None and output.outcome not in ("success", "error", *source.branches):
+            output = None
         if output is None or input_port is None:
             issue("unknown_port", path, "Edge must connect a declared output to a declared input")
             continue
@@ -257,10 +273,10 @@ def compile_workflow(graph: WorkflowV1, *, allow: CapabilityCheck) -> Compilatio
 
     branches: list[Branch] = []
     for plan in plans:
-        if plan.type != "logic.condition":
+        if not resolved[plan.id].branches:
             continue
         reachable = set(possible_nodes(plans, plan.id, "error"))
-        for selected in ("true", "false"):
+        for selected in resolved[plan.id].branches:
             branch_nodes = possible_nodes(plans, plan.id, selected)
             reachable.update(branch_nodes)
             branches.append(
@@ -276,7 +292,7 @@ def compile_workflow(graph: WorkflowV1, *, allow: CapabilityCheck) -> Compilatio
                 issue(
                     "unreachable_branch",
                     f"/nodes/{indices[node_id]}",
-                    "No outcome of the condition can activate this node",
+                    "No outcome of the branch node can activate this node",
                 )
     if issues:
         return rejected()
@@ -300,7 +316,11 @@ def compile_workflow(graph: WorkflowV1, *, allow: CapabilityCheck) -> Compilatio
                 depth=max(depth.values()),
                 max_parallel_nodes=min(graph.settings.max_parallel_nodes, len(order)),
                 deadline_seconds=graph.settings.timeout_seconds,
-                conservative_work_seconds=sum(plan.timeout_seconds for plan in plans),
+                conservative_work_seconds=sum(
+                    node.timeout_seconds * node.manifest.max_attempts
+                    + node.manifest.retry_delay_seconds * (node.manifest.max_attempts - 1)
+                    for node in resolved.values()
+                ),
             ),
         ),
     )

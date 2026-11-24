@@ -16,7 +16,8 @@ from app.modules.persistence.models import Connection
 from app.modules.workflows.compiler import compile_workflow
 from app.modules.workflows.registry import MANIFESTS, Manifest, NodeDescription, describe
 from app.modules.workflows.schemas import MAX_BODY_BYTES, CompilationResult, Issue, WorkflowV1
-from app.security.identity import DB, Human, authorize, csrf, now
+from app.security.egress import HTTP_READ, host_allowed
+from app.security.identity import DB, Human, auth_settings, authorize, csrf, now
 
 KNOWN_FIELDS = frozenset(
     {
@@ -141,12 +142,23 @@ def list_nodes(role: CompilerRole) -> tuple[NodeDescription, ...]:
     operation_id="validateWorkflow",
 )
 def validate(
-    organization_id: UUID, graph: WorkflowV1, role: CompilerRole, db: DB, response: Response
+    organization_id: UUID,
+    graph: WorkflowV1,
+    role: CompilerRole,
+    db: DB,
+    response: Response,
+    request: Request,
 ) -> CompilationResult:
     checked: dict[tuple[str, str, tuple[str, ...]], bool] = {}
 
     def allow(manifest: Manifest, connection_id: str) -> bool:
-        if role not in {"owner", "admin"} or manifest.provider is None:
+        if role not in {"owner", "admin"}:
+            return False
+        if manifest.capability == HTTP_READ:
+            return host_allowed(
+                auth_settings(request).http_egress_hosts, organization_id, connection_id
+            )
+        if manifest.provider is None:
             return False
         key = (connection_id, manifest.provider, manifest.scopes)
         if key not in checked:

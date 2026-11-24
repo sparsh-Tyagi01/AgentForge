@@ -97,3 +97,38 @@ def test_real_connection_scope_checks_and_catalog_permissions(pg_identity):
     assert "manual.trigger" in {item["type"] for item in catalog}
     assert "github.pr_trigger" not in {item["type"] for item in catalog}
     assert h.client.post(endpoint, json=entry(), headers=h.headers).status_code == 200
+
+
+def test_http_compiler_policy_is_tenant_scoped_and_role_checked(pg_identity):
+    from test_workflow_compiler import edge
+
+    h = pg_identity
+    h.app.state.identity_settings = h.settings.model_copy(
+        update={
+            "http_egress_hosts": {
+                h.org: ("reports.example.net",),
+                h.foreign_org: ("foreign.example.net",),
+            },
+        }
+    )
+    document = entry()
+    document["nodes"].append(node("read", "http.request", url="https://reports.example.net/health"))
+    document["edges"].append(edge("trigger", "event", "read"))
+
+    endpoint = url(h.org) + "/validate"
+    allowed = h.client.post(endpoint, json=document, headers=h.headers)
+    assert allowed.status_code == 200, allowed.text
+    plan = allowed.json()["plan"]
+    assert plan["capabilities"] == ["http.request.read"]
+    assert plan["limits"]["conservative_work_seconds"] == 27
+    entries = h.client.get(url(h.org) + "/nodes").json()
+    manifest = next(item for item in entries if item["type"] == "http.request")
+    assert manifest["max_attempts"] == 2 and manifest["side_effect"] == "read"
+    document["nodes"][1]["config"]["url"] = "https://foreign.example.net/health"
+    denied = h.client.post(endpoint, json=document, headers=h.headers)
+    assert denied.status_code == 422
+    assert denied.json()["errors"][0]["code"] == "unauthorized_node"
+    assert "foreign.example.net" not in denied.text
+    document["nodes"][1]["config"]["url"] = "https://reports.example.net/health"
+    h.role("editor")
+    assert h.client.post(endpoint, json=document, headers=h.headers).json() == denied.json()

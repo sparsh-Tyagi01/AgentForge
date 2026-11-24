@@ -342,7 +342,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "success" | "true" | "false" | "error";
+            outcome: "success" | "error" | "true" | "false" | "case0" | "case1" | "case2" | "case3" | "default";
             /** Source */
             source: string;
             /** Source Port */
@@ -360,7 +360,7 @@ export interface components {
              * Selected Port
              * @enum {string}
              */
-            selected_port: "true" | "false";
+            selected_port: "true" | "false" | "case0" | "case1" | "case2" | "case3" | "default";
         };
         /** CompilationResult */
         CompilationResult: {
@@ -521,6 +521,15 @@ export interface components {
             credential_provider: string | null;
             /** Entry */
             entry: boolean;
+            /**
+             * Executable
+             * @default true
+             */
+            executable: boolean;
+            /** Ingress Schema */
+            ingress_schema?: {
+                [key: string]: components["schemas"]["JsonValue"];
+            } | null;
             /** Input Schema */
             input_schema: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -530,9 +539,8 @@ export interface components {
             /**
              * Max Attempts
              * @default 1
-             * @constant
              */
-            max_attempts: 1;
+            max_attempts: number;
             /** Output Schema */
             output_schema: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -541,6 +549,11 @@ export interface components {
             outputs: components["schemas"]["PortDescription"][];
             /** Required Scopes */
             required_scopes: string[];
+            /**
+             * Retry Delay Seconds
+             * @default 0
+             */
+            retry_delay_seconds: number;
             /**
              * Side Effect
              * @enum {string}
@@ -609,7 +622,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "success" | "true" | "false" | "error";
+            outcome: "success" | "error" | "true" | "false" | "case0" | "case1" | "case2" | "case3" | "default";
             /**
              * Type
              * @enum {string}

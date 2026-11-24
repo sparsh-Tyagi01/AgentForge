@@ -15,17 +15,36 @@ from app.modules.persistence.models import (
     NodeAttempt,
     NodeRun,
     OutboxEvent,
+    RunDeadLetter,
     WorkflowRun,
 )
-from app.modules.runs.contracts import EVENT_TYPE, NODE_DONE, RUN_DONE, Delivery
+from app.modules.runs.backoff import retry_delay
+from app.modules.runs.contracts import (
+    EVENT_TYPE,
+    EXTERNAL_QUEUE,
+    NODE_DONE,
+    RUN_DONE,
+    WORKFLOW_QUEUE,
+    DeadLetterReason,
+    Delivery,
+)
 from app.modules.runs.dependencies import Source, resolve_inputs
-from app.modules.workflows.registry import REGISTRY
+from app.modules.workflows.registry import REGISTRY, Manifest
 from app.modules.workflows.schemas import CompiledWorkflow
+from app.security.egress import HTTP_READ
 
 DELIVERY_GRACE = timedelta(seconds=30)
 POLL_INTERVAL = timedelta(seconds=2)
 MAX_BROKER_ATTEMPTS = 20
 MAX_CLAIMS = 4
+MAX_DISPATCHES = 8
+UNCERTAIN_ERRORS = {
+    "HTTP_UNAVAILABLE",
+    "TIMEOUT",
+    "DEADLINE_EXCEEDED",
+    "INTERNAL_ERROR",
+    "INVALID_OUTPUT",
+}
 RESULT = TypeAdapter(NodeResult)
 
 
@@ -64,10 +83,11 @@ def current_attempt(db: Session, node: NodeRun) -> NodeAttempt | None:
     return db.get(NodeAttempt, node.current_attempt_id) if node.current_attempt_id else None
 
 
-def queue(db: Session, run: WorkflowRun, node: NodeRun, at: datetime) -> None:
+def queue(db: Session, run: WorkflowRun, node: NodeRun, at: datetime, *, external: bool) -> None:
     event_id = uuid4()
     node.status = "QUEUED"
     node.dispatch_id = event_id
+    node.dispatch_count += 1
     node.wake_at = at + DELIVERY_GRACE
     message = Delivery(
         organization_id=run.organization_id,
@@ -82,26 +102,56 @@ def queue(db: Session, run: WorkflowRun, node: NodeRun, at: datetime) -> None:
             run_id=run.id,
             event_key=f"dispatch:{event_id}",
             event_type=EVENT_TYPE,
+            routing_queue=EXTERNAL_QUEUE if external else WORKFLOW_QUEUE,
             payload=message.model_dump(mode="json"),
             available_at=at,
         )
     )
 
 
-def fail_node(node: NodeRun, code: ErrorCode) -> None:
+def dead_letter(
+    db: Session, node: NodeRun, reason: DeadLetterReason, attempt: NodeAttempt | None = None
+) -> None:
+    db.add(
+        RunDeadLetter(
+            organization_id=node.organization_id,
+            run_id=node.run_id,
+            node_run_id=node.id,
+            attempt_id=attempt.id if attempt is not None else None,
+            dispatch_id=node.dispatch_id,
+            reason=reason,
+        )
+    )
+
+
+def fail_node(node: NodeRun, code: ErrorCode, *, reason_code: str | None = None) -> None:
     node.status = "FAILED"
-    node.outputs_jsonb = {"error": NodeError(code=code).model_dump(mode="json")}
+    node.outputs_jsonb = {
+        "error": NodeError(code=code, reason_code=reason_code).model_dump(mode="json")
+    }
     node.wake_at = None
 
 
-def finish_attempt(node: NodeRun, attempt: NodeAttempt, at: datetime) -> None:
+def mark_external_claim(attempt: NodeAttempt, manifest: Manifest | None) -> None:
+    if attempt.dispatch_id is None and manifest and manifest.capability:
+        # A Stage 07 claim has no outbound marker. Treat an interrupted one conservatively.
+        attempt.external_started_at = attempt.created_at
+
+
+def finish_attempt(
+    db: Session,
+    run: WorkflowRun,
+    node: NodeRun,
+    attempt: NodeAttempt,
+    manifest: Manifest | None,
+    at: datetime,
+    *,
+    allow_retry: bool = True,
+) -> None:
     try:
         result = RESULT.validate_json(json.dumps(attempt.result_jsonb))
     except ValidationError:
-        attempt.status, attempt.error_code = "FAILED", "INVALID_OUTPUT"
-        attempt.ended_at = at
-        fail_node(node, "INVALID_OUTPUT")
-        return
+        result = Failed(error=NodeError(code="INVALID_OUTPUT"))
     attempt.ended_at = at
     node.wake_at = None
     if isinstance(result, Completed):
@@ -112,20 +162,42 @@ def finish_attempt(node: NodeRun, attempt: NodeAttempt, at: datetime) -> None:
     elif isinstance(result, Failed):
         attempt.status = "FAILED"
         attempt.error_code = result.error.code
+        if result.error.code in UNCERTAIN_ERRORS:
+            mark_external_claim(attempt, manifest)
+            attempt.external_outcome_unknown = attempt.external_started_at is not None
+        due = None
         if (
-            result.error.retryable
+            allow_retry
+            and result.error.retryable
             and result.retry_at is not None
+            and manifest is not None
+            and manifest.capability in {None, HTTP_READ}
+            and node.sdk_attempt < manifest.max_attempts
             and attempt.attempt_no < MAX_CLAIMS
+            and node.dispatch_count < MAX_DISPATCHES
         ):
+            due = max(
+                result.retry_at,
+                at
+                + retry_delay(node.id, node.sdk_attempt, base=manifest.retry_delay_seconds, cap=60),
+            )
+        if due is not None and run.deadline_at is not None and due < run.deadline_at:
             node.sdk_attempt += 1
             node.status = "WAITING"
-            node.wake_at = result.retry_at
+            node.wake_at = due
         else:
+            if attempt.external_outcome_unknown:
+                dead_letter(db, node, "EXTERNAL_OUTCOME_UNKNOWN", attempt)
             node.status = "FAILED"
-            node.outputs_jsonb = {"error": result.error.model_dump(mode="json")}
+            node.outputs_jsonb = {
+                "error": result.error.model_copy(update={"retryable": False}).model_dump(
+                    mode="json"
+                )
+            }
     else:
         attempt.status = "COMPLETED"
         if attempt.attempt_no >= MAX_CLAIMS:
+            dead_letter(db, node, "CLAIM_EXHAUSTED", attempt)
             fail_node(node, "ATTEMPT_LIMIT")
         else:
             node.status = "WAITING"
@@ -152,13 +224,24 @@ def stop(
     nodes: dict[str, NodeRun],
     status: str,
     at: datetime,
+    manifests: dict[str, Manifest | None] | None = None,
 ) -> None:
     for node in nodes.values():
         if node.status == "RUNNING":
             attempt = current_attempt(db, node)
             if attempt is not None and attempt.status == "RUNNING":
-                attempt.status = "TIMED_OUT" if status == "TIMED_OUT" else "CANCELLED"
-                attempt.ended_at = at
+                manifest = manifests.get(node.node_id) if manifests else None
+                if attempt.result_jsonb is not None:
+                    finish_attempt(db, run, node, attempt, manifest, at, allow_retry=False)
+                else:
+                    mark_external_claim(attempt, manifest)
+                    if attempt.external_started_at is not None:
+                        attempt.status = "UNKNOWN"
+                        attempt.external_outcome_unknown = True
+                        dead_letter(db, node, "EXTERNAL_OUTCOME_UNKNOWN", attempt)
+                    else:
+                        attempt.status = "TIMED_OUT" if status == "TIMED_OUT" else "CANCELLED"
+                    attempt.ended_at = at
         if node.status not in NODE_DONE:
             node.status = "CANCELLED"
     if run.status == "PENDING" and status == "FAILED":
@@ -176,17 +259,18 @@ def advance(db: Session, run: WorkflowRun, *, at: datetime | None = None) -> Non
         return
     at = at or database_now(db)
     nodes = run_nodes(db, run)
-    if run.cancel_requested_at is not None:
-        stop(db, run, nodes, "CANCELLED", at)
-        return
     assert run.deadline_at is not None
-    if at >= run.deadline_at:
-        stop(db, run, nodes, "TIMED_OUT", at)
-        return
     try:
         plan = read_plan(run)
     except ValidationError:
         stop(db, run, nodes, "FAILED", at)
+        return
+    manifests = {spec.id: REGISTRY.get((spec.type, spec.version)) for spec in plan.nodes}
+    if run.cancel_requested_at is not None:
+        stop(db, run, nodes, "CANCELLED", at, manifests)
+        return
+    if at >= run.deadline_at:
+        stop(db, run, nodes, "TIMED_OUT", at, manifests)
         return
     if set(plan.topological_order) != nodes.keys():
         stop(db, run, nodes, "FAILED", at)
@@ -194,23 +278,28 @@ def advance(db: Session, run: WorkflowRun, *, at: datetime | None = None) -> Non
 
     for spec in plan.nodes:
         node = nodes[spec.id]
+        manifest = manifests[spec.id]
         if node.status == "RUNNING":
             attempt = current_attempt(db, node)
             if attempt is None:
                 fail_node(node, "INTERNAL_ERROR")
             elif attempt.result_jsonb is not None:
-                finish_attempt(node, attempt, at)
+                finish_attempt(db, run, node, attempt, manifest, at)
             elif attempt.lease_expires_at <= at:
                 attempt.status, attempt.ended_at, attempt.error_code = "TIMED_OUT", at, "TIMEOUT"
-                manifest = REGISTRY.get((spec.type, spec.version))
-                if (
-                    manifest is not None
-                    and not manifest.capability
-                    and attempt.attempt_no < MAX_CLAIMS
-                ):
+                mark_external_claim(attempt, manifest)
+                if attempt.external_started_at is not None:
+                    attempt.status = "UNKNOWN"
+                    attempt.external_outcome_unknown = True
+                    dead_letter(db, node, "EXTERNAL_OUTCOME_UNKNOWN", attempt)
+                    fail_node(node, "TIMEOUT", reason_code="EXTERNAL_OUTCOME_UNKNOWN")
+                elif attempt.attempt_no < MAX_CLAIMS and node.dispatch_count < MAX_DISPATCHES:
                     node.status = "READY"
+                    if attempt.attempt_no > 1:
+                        node.wake_at = at + retry_delay(node.id, attempt.attempt_no, base=1, cap=15)
                 else:
-                    fail_node(node, "TIMEOUT")
+                    dead_letter(db, node, "CLAIM_EXHAUSTED", attempt)
+                    fail_node(node, "ATTEMPT_LIMIT")
         elif node.status == "WAITING" and node.wake_at is not None and node.wake_at <= at:
             node.status = "READY"
         elif node.status == "QUEUED":
@@ -223,12 +312,18 @@ def advance(db: Session, run: WorkflowRun, *, at: datetime | None = None) -> Non
             )
             if event is not None and event.published_at is None:
                 if event.attempts >= MAX_BROKER_ATTEMPTS:
-                    stop(db, run, nodes, "FAILED", at)
+                    dead_letter(db, node, "BROKER_EXHAUSTED")
+                    stop(db, run, nodes, "FAILED", at, manifests)
                     return
             elif event is None or (
                 event.published_at is not None and event.published_at + DELIVERY_GRACE <= at
             ):
+                if node.dispatch_count >= MAX_DISPATCHES:
+                    dead_letter(db, node, "DELIVERY_EXHAUSTED")
+                    stop(db, run, nodes, "FAILED", at, manifests)
+                    return
                 node.status = "READY"
+                node.wake_at = None
     db.flush()
 
     # Apply all available outcomes before choosing new join inputs. Iterating in
@@ -260,8 +355,13 @@ def advance(db: Session, run: WorkflowRun, *, at: datetime | None = None) -> Non
         if active >= plan.limits.max_parallel_nodes:
             break
         node = nodes[node_id]
-        if node.status == "READY":
-            queue(db, run, node, at)
+        if node.status == "READY" and (node.wake_at is None or node.wake_at <= at):
+            if node.dispatch_count >= MAX_DISPATCHES:
+                dead_letter(db, node, "DELIVERY_EXHAUSTED")
+                stop(db, run, nodes, "FAILED", at, manifests)
+                return
+            manifest = manifests[node_id]
+            queue(db, run, node, at, external=bool(manifest and manifest.capability))
             active += 1
 
     if run.status == "PENDING":

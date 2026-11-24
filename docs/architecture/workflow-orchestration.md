@@ -20,3 +20,9 @@ A run lock serializes state changes, including cancellation and reporting. The w
 Redis delivery is at least once. A crashed worker or relay can cause duplicate task deliveries, and cancellation cannot undo an external operation. Stage 07 admits manual runs of the existing executable node set. The HTTP capability remains restricted to the Stage 05 tenant-scoped HTTPS GET adapter.
 
 Deployment and rollback are covered in the [orchestration runbook](../operations/workflow-orchestration.md).
+
+## Stage 08 worker recovery
+
+Stage 08 persists dispatch routing and claim IDs, renewable leases, replay lineage and dead letters. A claim commits before the SDK starts. The heartbeat and completion paths use the same fenced ownership check. The daemon prioritizes expired claims, cancellation and deadlines while the standard due-run poll repairs other scheduling gaps. Reported transient read failures can retry inside both the SDK attempt limit and run deadline. A lost external claim becomes `UNKNOWN` and requires operator review or an acknowledged replay.
+
+A node execution has a unique tenant/run/node identity with invariant resolved inputs. Dispatch generations and attempt IDs distinguish individual deliveries. Provider write actions and provider-side idempotency APIs remain outside the Stage 08 executable catalog. See [worker recovery operations](../operations/worker-recovery.md).

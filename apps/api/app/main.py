@@ -51,7 +51,7 @@ def create_app(
 
     application = FastAPI(
         title="AgentForge API",
-        version="0.7.0",
+        version="0.8.0",
         lifespan=lifespan,
         description=(
             "AgentForge infrastructure and identity API. "

@@ -227,8 +227,8 @@ def test_exception_rolls_back_admission_and_outbox(pg_identity, monkeypatch):
     key = uuid4()
     original = orchestrator.queue
 
-    def fail_after_flush(*args):
-        original(*args)
+    def fail_after_flush(*args, **kwargs):
+        original(*args, **kwargs)
         args[0].flush()
         raise RuntimeError("injected crash before commit")
 
@@ -405,8 +405,8 @@ def test_downstream_queue_rollback_keeps_worker_result_and_wakeup(pg_identity, m
     execute(h, delivery)
     original = orchestrator.queue
 
-    def fail_after_flush(db, *args):
-        original(db, *args)
+    def fail_after_flush(db, *args, **kwargs):
+        original(db, *args, **kwargs)
         db.flush()
         raise RuntimeError("injected crash before commit")
 

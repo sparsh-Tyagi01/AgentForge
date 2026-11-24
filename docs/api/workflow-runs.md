@@ -17,3 +17,14 @@ The response includes the pinned `workflow_version_id`, status, deadline and tim
 Cancellation records a request and wakes the orchestrator. A subsequent read shows `CANCELLED` after it settles the run. Repeated cancellation requests are safe. Calls already in flight may finish externally and late results are discarded. Historical rows created before this scheduler can be inspected, but the cancel endpoint returns 409 for them because the scheduler has no execution plan for them.
 
 See the [generated OpenAPI contract](openapi.json) and [orchestrator operations](../operations/workflow-orchestration.md).
+
+## Recovery and replay
+
+| Method and path | Authorization | Response |
+| --- | --- | --- |
+| `GET /runs/{run_id}/recovery` | Any current organization member | `200 RunRecovery` |
+| `POST /runs/{run_id}/replay` | Owner or admin. Editors can replay their own local-only runs. | `202 ReplayResult` |
+
+The recovery endpoint returns attempt status, last heartbeat, lease expiry, dead-letter identifiers and warning codes. `EXTERNAL_OUTCOME_UNKNOWN` means AgentForge could not verify the outcome of an external attempt. A cancellation can leave completed nodes, and a late report is discarded once ownership is lost. Recovery metadata is retained alongside its parent run.
+
+Replay requires `Idempotency-Key` and the source's exact published `version_id`. It accepts only terminal managed runs on unarchived workflows. Replay preserves the original event and version pin. For any external-capable graph, send `"acknowledge_side_effects": true` after reviewing warnings. The result identifies the new run and the source. A repeated request with the same key and body returns the same replay run ID. Current authorization and compile-time capability policy apply to new admissions. See [worker recovery operations](../operations/worker-recovery.md).

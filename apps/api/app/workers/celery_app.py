@@ -10,8 +10,8 @@ from app.core.config import get_settings
 from app.core.contracts import HealthResponse
 from app.core.database import postgres_connect_args
 from app.core.logging import configure_logging
-from app.modules.runs.contracts import TASK_NAME, Delivery
-from app.modules.runs.worker import execute_delivery
+from app.modules.runs.contracts import TASK_NAME, WORKFLOW_QUEUE, Delivery
+from app.modules.runs.worker import TASK_TIME_LIMIT, execute_delivery
 
 settings = get_settings()
 configure_logging()
@@ -22,9 +22,11 @@ celery_app.conf.update(
     task_serializer="json",
     result_serializer="json",
     task_default_queue="infrastructure",
+    task_routes={TASK_NAME: {"queue": WORKFLOW_QUEUE}},
     task_ignore_result=True,
     task_acks_late=True,
     task_reject_on_worker_lost=True,
+    worker_cancel_long_running_tasks_on_connection_loss=True,
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
     broker_connection_max_retries=5,
@@ -74,4 +76,4 @@ def workflow_task(payload: object) -> None:
         raise RuntimeError("Workflow task failed") from None
 
 
-celery_app.task(name=TASK_NAME, time_limit=30, soft_time_limit=25)(workflow_task)
+celery_app.task(name=TASK_NAME, time_limit=TASK_TIME_LIMIT, soft_time_limit=25)(workflow_task)

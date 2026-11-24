@@ -169,6 +169,7 @@ class NodeRuntime:
                 exc.error.code,
                 retryable=exc.error.retryable,
                 reason_code=exc.error.reason_code,
+                retry_after_seconds=exc.retry_after_seconds,
             )
         except ValidationError:
             return Failed(error=NodeError(code="INVALID_OUTPUT"))
@@ -209,9 +210,12 @@ class NodeRuntime:
         *,
         retryable: bool,
         reason_code: str | None = None,
+        retry_after_seconds: int = 0,
     ) -> Failed:
         policy = node.manifest
-        due = self._clock() + timedelta(seconds=policy.retry_delay_seconds)
+        due = self._clock() + timedelta(
+            seconds=max(policy.retry_delay_seconds, retry_after_seconds)
+        )
         retry = retryable and ctx.attempt_number < policy.max_attempts and due < ctx.deadline
         return Failed(
             error=NodeError(code=code, retryable=retry, reason_code=reason_code),

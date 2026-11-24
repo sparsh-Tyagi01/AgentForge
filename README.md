@@ -1,6 +1,6 @@
 # AgentForge
 
-Production-oriented multi-tenant AI workflow automation. Stages 01–07 cover infrastructure, tenant identity and storage, workflow compilation, the node SDK, immutable workflow releases and durable manual execution.
+Production-oriented multi-tenant AI workflow automation. Stages 01–08 cover infrastructure, tenant identity and storage, workflow compilation, the node SDK, immutable workflow releases durable manual execution and worker recovery.
 
 ## Local environment
 
@@ -36,7 +36,7 @@ uv run --env-file .env --frozen uvicorn app.main:app --port 8000 --no-access-log
 
 ```sh
 # Terminal 2: worker
-uv run --env-file .env --frozen celery -A app.workers.celery_app:celery_app worker --hostname=agentforge@worker --queues=infrastructure,workflow --loglevel=WARNING
+uv run --env-file .env --frozen celery -A app.workers.celery_app:celery_app worker --hostname=agentforge@worker --queues=infrastructure,workflow,workflow.external --loglevel=WARNING
 ```
 
 ```sh
@@ -82,3 +82,5 @@ Stage 05 adds typed node execution, deterministic built-ins and tenant-scoped HT
 Stage 06 adds [workflow lifecycle APIs](docs/api/workflows.md) for revision-safe drafts, immutable releases, rollback, version diff, and portable import/export.
 
 Stage 07 adds [durable run APIs](docs/api/workflow-runs.md), [execution semantics](docs/architecture/workflow-orchestration.md), an [orchestrator runbook](docs/operations/workflow-orchestration.md), and a [delivery report](docs/operations/stage07-delivery.md).
+
+Stage 08 adds renewable worker leases, dead letters and explicit replay. See the [worker recovery runbook](docs/operations/worker-recovery.md).

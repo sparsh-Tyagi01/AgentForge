@@ -30,7 +30,7 @@ Every host Python command should use `uv run --env-file .env --frozen ...` from 
 ## Health and troubleshooting
 
 - **Uvicorn: address already in use on port 8000.** Run `lsof -nP -iTCP:8000 -sTCP:LISTEN` and `docker compose ps`. If Compose owns the port, use its running API or stop the Docker application containers before starting host development. Avoid terminating an unknown process blindly.
-- **Celery: missing `database_url` / `redis_url`.** The current terminal has not loaded configuration. Use `uv run --env-file .env --frozen celery -A app.workers.celery_app:celery_app worker --hostname=agentforge@worker --queues=infrastructure,workflow --loglevel=WARNING`. Ensure `.env` exists and uses the host URLs from `.env.example`.
+- **Celery: missing `database_url` / `redis_url`.** The current terminal has not loaded configuration. Use `uv run --env-file .env --frozen celery -A app.workers.celery_app:celery_app worker --hostname=agentforge@worker --queues=infrastructure,workflow,workflow.external --loglevel=WARNING`. Ensure `.env` exists and uses the host URLs from `.env.example`.
 
 
 `docker compose ps -a` shows dependency and application health. `docker compose logs api orchestrator worker migrate` provides startup diagnostics; inspect locally and sanitize before sharing. A PostgreSQL or Redis outage should make API readiness 503 while liveness remains 200. Worker health requires a reply from its exact node name. Broker failure prevents worker control ping from succeeding; PostgreSQL availability is separately measured by API readiness. Stage 01 does not validate application schema or run recovery.
@@ -40,3 +40,5 @@ If Docker is unavailable, install locked dependencies and run unit checks; these
 Stage 03 rollback and privileged cleanup guidance: [data lifecycle operations](data-lifecycle.md). Downgrade to the identity baseline now also deletes all Stage 03 domain data.
 
 Stage 07 adds revision `0005_orchestration` and a dedicated daemon. See [orchestration configuration and rollback](workflow-orchestration.md).
+
+Stage 08 adds revision `0006_worker_recovery`, a dedicated external worker queue and validated lease settings. See [worker recovery operations](worker-recovery.md).

@@ -23,6 +23,15 @@ class Settings(BaseSettings):
     redis_url: SecretStr
     dependency_timeout_seconds: float = Field(default=2.0, ge=0.1, le=10.0, allow_inf_nan=False)
 
+    workflow_heartbeat_seconds: int = Field(default=3, ge=1, le=5)
+    workflow_lease_seconds: int = Field(default=12, ge=6, le=20)
+
+    @model_validator(mode="after")
+    def workflow_lease_configuration(self) -> "Settings":
+        if self.workflow_lease_seconds < self.workflow_heartbeat_seconds + 5:
+            raise ValueError("workflow lease must allow heartbeat interval plus five seconds")
+        return self
+
     http_egress_hosts: dict[UUID, tuple[str, ...]] = Field(default_factory=dict)
 
     @field_validator("http_egress_hosts")

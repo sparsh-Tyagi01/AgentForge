@@ -6,6 +6,9 @@ import json
 import re
 import socket
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from math import ceil
 from typing import Protocol
 from urllib.parse import SplitResult, urlsplit
 from uuid import UUID
@@ -95,6 +98,20 @@ def decode_json(data: bytes | bytearray | str) -> JsonValue:
     return JSON.validate_python(parsed, strict=True)
 
 
+def retry_after_seconds(value: str, at: datetime) -> int:
+    if value.isascii() and value.isdecimal():
+        return min(int(value), 86400) if len(value) <= 8 else 86400
+    if not value or len(value) > 80:
+        return 0
+    try:
+        due = parsedate_to_datetime(value)
+        if due.tzinfo is None:
+            return 0
+        return min(86400, max(0, ceil((due - at).total_seconds())))
+    except (ValueError, OverflowError):
+        return 0
+
+
 class PolicyHttpAction:
     def __init__(
         self,
@@ -140,7 +157,13 @@ class PolicyHttpAction:
     @staticmethod
     async def _response_json(response: httpx.Response) -> JsonValue:
         if response.status_code in {429, 502, 503, 504}:
-            raise NodeFault("HTTP_UNAVAILABLE", retryable=True)
+            raise NodeFault(
+                "HTTP_UNAVAILABLE",
+                retryable=True,
+                retry_after_seconds=retry_after_seconds(
+                    response.headers.get("retry-after", ""), datetime.now(UTC)
+                ),
+            )
         if not 200 <= response.status_code < 300:
             raise NodeFault("HTTP_REJECTED")
         content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()

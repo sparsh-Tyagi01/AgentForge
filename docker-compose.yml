@@ -4,6 +4,8 @@ x-api: &api
     context: .
     dockerfile: infrastructure/docker/api.Dockerfile
   environment: &api-env
+    AGENTFORGE_WORKFLOW_HEARTBEAT_SECONDS: ${AGENTFORGE_WORKFLOW_HEARTBEAT_SECONDS:-3}
+    AGENTFORGE_WORKFLOW_LEASE_SECONDS: ${AGENTFORGE_WORKFLOW_LEASE_SECONDS:-12}
     AGENTFORGE_HTTP_EGRESS_HOSTS: ${AGENTFORGE_HTTP_EGRESS_HOSTS:-}
     AGENTFORGE_ENVIRONMENT: ${AGENTFORGE_ENVIRONMENT:-local}
     AGENTFORGE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB}
@@ -74,7 +76,9 @@ services:
       retries: 10
   worker:
     <<: *api
-    command: [celery, -A, app.workers.celery_app:celery_app, worker, --hostname=agentforge@worker, "--queues=infrastructure,workflow", --concurrency=2, --loglevel=WARNING, --without-gossip, --without-mingle]
+    restart: on-failure
+    stop_grace_period: 35s
+    command: [celery, -A, app.workers.celery_app:celery_app, worker, --hostname=agentforge@worker, "--queues=infrastructure,workflow,workflow.external", --concurrency=2, --loglevel=WARNING, --without-gossip, --without-mingle]
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}

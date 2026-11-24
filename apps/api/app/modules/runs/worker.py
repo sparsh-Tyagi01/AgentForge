@@ -1,12 +1,13 @@
 """Claim and report only. The orchestration process interprets recorded outcomes."""
 
 import asyncio
+import logging
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import Engine, select
-from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -21,7 +22,13 @@ from app.modules.nodes.contracts import (
     NodeResult,
 )
 from app.modules.nodes.runtime import NodeRuntime
-from app.modules.persistence.models import JsonObject, NodeAttempt, NodeRun, WorkflowVersion
+from app.modules.persistence.models import (
+    JsonObject,
+    NodeAttempt,
+    NodeRun,
+    WorkflowRun,
+    WorkflowVersion,
+)
 from app.modules.runs.contracts import RUN_DONE, Delivery
 from app.modules.runs.json_limits import safe_database_object
 from app.modules.runs.orchestrator import (
@@ -44,7 +51,11 @@ class Claim:
     rejection: ErrorCode | None
 
 
-def claim(db: Session, message: Delivery) -> Claim | None:
+TASK_TIME_LIMIT = 30
+log = logging.getLogger("agentforge")
+
+
+def claim(db: Session, message: Delivery, *, lease_seconds: int = 12) -> Claim | None:
     tenant_context(db, message.organization_id)
     run = lock_run(db, message.organization_id, message.run_id)
     if run is None or run.status in RUN_DONE or run.cancel_requested_at is not None:
@@ -100,7 +111,11 @@ def claim(db: Session, message: Delivery) -> Claim | None:
         node_run_id=node.id,
         attempt_no=number,
         fencing_token=(previous.fencing_token + 1 if previous else 1),
-        lease_expires_at=min(run.deadline_at, at + timedelta(seconds=manifest.timeout_seconds + 5)),
+        dispatch_id=message.dispatch_id,
+        lease_expires_at=min(run.deadline_at, at + timedelta(seconds=lease_seconds)),
+        external_started_at=at
+        if allowed and manifest.capability and node.resolved_inputs is not None
+        else None,
     )
     db.add(attempt)
     db.flush()
@@ -128,34 +143,63 @@ def claim(db: Session, message: Delivery) -> Claim | None:
     return Claim(ctx, spec.type, spec.version, config, rejection)
 
 
-def report(db: Session, message: Delivery, attempt_id: UUID, result: NodeResult) -> bool:
+def owned_attempt(
+    db: Session, message: Delivery, attempt_id: UUID
+) -> tuple[WorkflowRun, NodeAttempt, datetime] | None:
     tenant_context(db, message.organization_id)
     run = lock_run(db, message.organization_id, message.run_id)
     if run is None or run.status in RUN_DONE or run.cancel_requested_at is not None:
-        return False
+        return None
     node = db.scalar(
         select(NodeRun).where(
             NodeRun.organization_id == message.organization_id,
             NodeRun.run_id == message.run_id,
             NodeRun.id == message.node_run_id,
+            NodeRun.status == "RUNNING",
+            NodeRun.current_attempt_id == attempt_id,
+            NodeRun.dispatch_id == message.dispatch_id,
         )
     )
-    if (
-        node is None
-        or node.status != "RUNNING"
-        or node.current_attempt_id != attempt_id
-        or node.dispatch_id != message.dispatch_id
-    ):
-        return False
-    attempt = db.get(NodeAttempt, attempt_id)
+    if node is None:
+        return None
+    attempt = current_attempt(db, node)
     at = database_now(db)
     if (
         attempt is None
+        or run.deadline_at is None
+        or at >= run.deadline_at
         or attempt.status != "RUNNING"
+        or attempt.dispatch_id not in {None, message.dispatch_id}
         or attempt.lease_expires_at <= at
         or attempt.result_jsonb is not None
     ):
+        return None
+    return run, attempt, at
+
+
+def heartbeat(db: Session, message: Delivery, attempt_id: UUID, *, lease_seconds: int) -> bool:
+    owned = owned_attempt(db, message, attempt_id)
+    if owned is None:
         return False
+    run, attempt, at = owned
+    assert run.deadline_at is not None
+    lease = min(
+        run.deadline_at,
+        attempt.created_at + timedelta(seconds=TASK_TIME_LIMIT),
+        at + timedelta(seconds=lease_seconds),
+    )
+    if lease <= at:
+        return False
+    attempt.last_heartbeat_at = at
+    attempt.lease_expires_at = max(attempt.lease_expires_at, lease)
+    return True
+
+
+def report(db: Session, message: Delivery, attempt_id: UUID, result: NodeResult) -> bool:
+    owned = owned_attempt(db, message, attempt_id)
+    if owned is None:
+        return False
+    run, attempt, at = owned
     try:
         with db.begin_nested():
             if isinstance(result, Completed) and not safe_database_object(db, result.outputs):
@@ -172,21 +216,50 @@ def report(db: Session, message: Delivery, attempt_id: UUID, result: NodeResult)
     return True
 
 
+async def execute_with_heartbeat(
+    engine: Engine, settings: Settings, message: Delivery, claimed: Claim
+) -> NodeResult | None:
+    def renew() -> bool:
+        with Session(engine) as db, db.begin():
+            return heartbeat(
+                db,
+                message,
+                claimed.context.attempt_id,
+                lease_seconds=settings.workflow_lease_seconds,
+            )
+
+    execution = asyncio.create_task(
+        NodeRuntime(settings).execute(
+            claimed.node_type, claimed.version, claimed.config, claimed.context
+        )
+    )
+    try:
+        while True:
+            done, _ = await asyncio.wait({execution}, timeout=settings.workflow_heartbeat_seconds)
+            if done:
+                return execution.result()
+            try:
+                if not await asyncio.to_thread(renew):
+                    return None
+            except SQLAlchemyError:
+                log.warning("workflow_heartbeat_unavailable")
+                return None
+    finally:
+        if not execution.done():
+            execution.cancel()
+            await asyncio.gather(execution, return_exceptions=True)
+
+
 def execute_delivery(engine: Engine, settings: Settings, message: Delivery) -> None:
     with Session(engine) as db, db.begin():
-        claimed = claim(db, message)
+        claimed = claim(db, message, lease_seconds=settings.workflow_lease_seconds)
     if claimed is None:
         return
+    result: NodeResult | None
     if claimed.rejection is None:
-        result = asyncio.run(
-            NodeRuntime(settings).execute(
-                claimed.node_type,
-                claimed.version,
-                claimed.config,
-                claimed.context,
-            )
-        )
+        result = asyncio.run(execute_with_heartbeat(engine, settings, message, claimed))
     else:
         result = Failed(error=NodeError(code=claimed.rejection))
-    with Session(engine) as db, db.begin():
-        report(db, message, claimed.context.attempt_id, result)
+    if result is not None:
+        with Session(engine) as db, db.begin():
+            report(db, message, claimed.context.attempt_id, result)

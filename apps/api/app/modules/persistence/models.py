@@ -231,6 +231,7 @@ class WorkflowRun(TenantEntity, Base):
     workflow_id: Mapped[UUID] = mapped_column(Uuid)
     workflow_version_id: Mapped[UUID] = mapped_column(Uuid)
     trigger_id: Mapped[UUID | None] = mapped_column(Uuid)
+    replayed_from_run_id: Mapped[UUID | None] = mapped_column(Uuid)
     plan_jsonb: Mapped[JsonObject | None] = mapped_column(
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
     )
@@ -275,6 +276,7 @@ class NodeRun(TenantEntity, Base):
         json_object("outputs_jsonb"),
         json_object("resolved_inputs", limit=131072),
         CheckConstraint("sdk_attempt BETWEEN 1 AND 3", name="ck_node_sdk_attempt"),
+        CheckConstraint("dispatch_count BETWEEN 0 AND 8", name="ck_node_dispatch_count"),
         Index("ix_node_run_status", "organization_id", "run_id", "status"),
     )
     run_id: Mapped[UUID] = mapped_column(Uuid)
@@ -284,6 +286,7 @@ class NodeRun(TenantEntity, Base):
     dispatch_id: Mapped[UUID | None] = mapped_column(Uuid)
     wake_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resume_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dispatch_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     sdk_attempt: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     resolved_inputs: Mapped[JsonObject | None] = mapped_column(
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
@@ -321,6 +324,12 @@ class NodeAttempt(TenantEntity, Base):
         ),
         Index("ix_attempt_expired_lease", "status", "lease_expires_at"),
         json_object("result_jsonb", limit=131072),
+        UniqueConstraint("organization_id", "dispatch_id", name="uq_attempt_dispatch"),
+        CheckConstraint(
+            "NOT external_outcome_unknown OR "
+            "(external_started_at IS NOT NULL AND status <> 'RUNNING')",
+            name="ck_attempt_external_outcome",
+        ),
         Index(
             "uq_node_active_attempt",
             "organization_id",
@@ -334,12 +343,56 @@ class NodeAttempt(TenantEntity, Base):
     attempt_no: Mapped[int] = mapped_column(Integer)
     fencing_token: Mapped[int] = mapped_column(BigInteger)
     status: Mapped[str] = mapped_column(String(16), default="RUNNING", server_default="RUNNING")
+    dispatch_id: Mapped[UUID | None] = mapped_column(Uuid)
     lease_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    external_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    external_outcome_unknown: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_code: Mapped[str | None] = mapped_column(String(64))
     result_jsonb: Mapped[JsonObject | None] = mapped_column(
         JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
     )
+
+
+class RunDeadLetter(TenantEntity, Base):
+    __tablename__ = "run_dead_letters"
+    __table_args__ = tenant_args(
+        "run_dead_letters",
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "node_run_id"],
+            ["node_runs.organization_id", "node_runs.run_id", "node_runs.id"],
+            ondelete="CASCADE",
+            name="fk_dead_letter_node",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "node_run_id", "attempt_id"],
+            [
+                "node_attempts.organization_id",
+                "node_attempts.run_id",
+                "node_attempts.node_run_id",
+                "node_attempts.id",
+            ],
+            ondelete="CASCADE",
+            name="fk_dead_letter_attempt",
+        ),
+        UniqueConstraint(
+            "organization_id", "node_run_id", "reason", name="uq_dead_letter_node_reason"
+        ),
+        CheckConstraint(
+            "reason IN ('BROKER_EXHAUSTED','DELIVERY_EXHAUSTED','CLAIM_EXHAUSTED',"
+            "'EXTERNAL_OUTCOME_UNKNOWN')",
+            name="ck_dead_letter_reason",
+        ),
+        Index("ix_dead_letters_run", "organization_id", "run_id"),
+    )
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    node_run_id: Mapped[UUID] = mapped_column(Uuid)
+    attempt_id: Mapped[UUID | None] = mapped_column(Uuid)
+    dispatch_id: Mapped[UUID | None] = mapped_column(Uuid)
+    reason: Mapped[str] = mapped_column(String(32))
 
 
 class PolicyVersion(TenantEntity, Base):
@@ -537,6 +590,11 @@ class OutboxEvent(TenantEntity, Base):
             name="ck_outbox_parent",
         ).ddl_if(dialect="postgresql"),
         json_object("payload"),
+        CheckConstraint(
+            "routing_queue IS NULL OR (event_type = 'orchestrator.node.execute.v1' "
+            "AND routing_queue IN ('workflow','workflow.external'))",
+            name="ck_outbox_workflow_queue",
+        ),
         Index(
             "ix_outbox_unpublished",
             "available_at",
@@ -549,6 +607,7 @@ class OutboxEvent(TenantEntity, Base):
     evaluation_run_id: Mapped[UUID | None] = mapped_column(Uuid)
     event_key: Mapped[str] = mapped_column(String(128))
     event_type: Mapped[str] = mapped_column(String(128))
+    routing_queue: Mapped[str | None] = mapped_column(String(32))
     schema_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     payload: Mapped[JsonObject] = mapped_column(JSON_TYPE)
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
@@ -610,6 +669,7 @@ TENANT_TABLES = (
     WorkflowRun,
     NodeRun,
     NodeAttempt,
+    RunDeadLetter,
     PolicyVersion,
     Approval,
     EvaluationSuite,

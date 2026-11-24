@@ -73,10 +73,16 @@ NodeResult = Annotated[Completed | Waiting | Failed, Field(discriminator="status
 
 class NodeFault(Exception):
     def __init__(
-        self, code: ErrorCode, *, retryable: bool = False, reason_code: str | None = None
+        self,
+        code: ErrorCode,
+        *,
+        retryable: bool = False,
+        reason_code: str | None = None,
+        retry_after_seconds: int = 0,
     ) -> None:
         super().__init__(code)
         self.error = NodeError(code=code, retryable=retryable, reason_code=reason_code)
+        self.retry_after_seconds = retry_after_seconds
 
 
 class NodeExecutor(Protocol):

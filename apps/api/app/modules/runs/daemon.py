@@ -2,11 +2,10 @@
 
 import logging
 from collections.abc import Callable
-from datetime import timedelta
 from time import sleep
 from uuid import UUID
 
-from sqlalchemy import Engine, create_engine, select
+from sqlalchemy import Engine, create_engine, exists, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -15,7 +14,8 @@ from app.core.database import postgres_connect_args
 from app.core.logging import configure_logging
 from app.modules.identity.models import Organization
 from app.modules.lifecycle.service import tenant_context
-from app.modules.persistence.models import OutboxEvent, WorkflowRun
+from app.modules.persistence.models import NodeAttempt, NodeRun, OutboxEvent, WorkflowRun
+from app.modules.runs.backoff import retry_delay
 from app.modules.runs.contracts import EVENT_TYPE, TASK_NAME, WORKFLOW_QUEUE
 from app.modules.runs.orchestrator import MAX_BROKER_ATTEMPTS, advance, database_now
 
@@ -34,6 +34,45 @@ def tick_one(engine: Engine, org: UUID) -> bool:
             .where(
                 WorkflowRun.organization_id == org,
                 WorkflowRun.next_tick_at <= at,
+            )
+            .order_by(WorkflowRun.next_tick_at, WorkflowRun.id)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+        if run is None:
+            return False
+        advance(db, run, at=at)
+        return True
+
+
+def reconcile_one(engine: Engine, org: UUID) -> bool:
+    """Prioritize cancelled/deadline runs and expired current claims over normal ticks."""
+    with Session(engine) as db, db.begin():
+        tenant_context(db, org)
+        at = database_now(db)
+        expired = exists(
+            select(NodeAttempt.id)
+            .join(NodeRun, NodeRun.current_attempt_id == NodeAttempt.id)
+            .where(
+                NodeAttempt.organization_id == org,
+                NodeAttempt.run_id == WorkflowRun.id,
+                NodeRun.organization_id == org,
+                NodeRun.run_id == WorkflowRun.id,
+                NodeAttempt.status == "RUNNING",
+                NodeAttempt.lease_expires_at <= at,
+                NodeAttempt.result_jsonb.is_(None),
+            )
+        )
+        run = db.scalar(
+            select(WorkflowRun)
+            .where(
+                WorkflowRun.organization_id == org,
+                WorkflowRun.next_tick_at.is_not(None),
+                or_(
+                    WorkflowRun.deadline_at <= at,
+                    WorkflowRun.cancel_requested_at.is_not(None),
+                    expired,
+                ),
             )
             .order_by(WorkflowRun.next_tick_at, WorkflowRun.id)
             .limit(1)
@@ -71,9 +110,7 @@ def dispatch_one(engine: Engine, org: UUID, publish: Publish) -> bool:
             # Raw broker exceptions can contain credentials or connection strings.
             log.warning("workflow_dispatch_failed")
             event.last_error_code = "BROKER_UNAVAILABLE"
-            delay = min(60, 2 ** min(event.attempts, 6))
-            jitter = event.id.int % 1000 / 1000
-            event.available_at = at + timedelta(seconds=delay + jitter)
+            event.available_at = at + retry_delay(event.id, event.attempts, base=2, cap=60)
         else:
             event.published_at = database_now(db)
             event.last_error_code = None
@@ -91,6 +128,7 @@ def run_forever(engine: Engine, publish: Publish) -> None:
         did_work = False
         for org in orgs:
             try:
+                did_work |= reconcile_one(engine, org)
                 for _ in range(PER_ORG_BUDGET):
                     changed = tick_one(engine, org)
                     sent = dispatch_one(engine, org, publish)
@@ -128,7 +166,7 @@ def main() -> None:
             TASK_NAME,
             kwargs={"payload": event.payload},
             task_id=str(event.id),
-            queue=WORKFLOW_QUEUE,
+            queue=event.routing_queue or WORKFLOW_QUEUE,
             retry=False,
         )
 

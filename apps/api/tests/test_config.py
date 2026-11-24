@@ -74,3 +74,17 @@ def test_identity_configuration_fails_closed(changes):
             redis_url="redis://localhost/0",
             **changes,
         )
+
+
+@pytest.mark.parametrize(
+    ("heartbeat", "lease"),
+    [(0, 12), (6, 12), (3, 7), (3, 21)],
+)
+def test_workflow_lease_requires_valid_heartbeat_margin(heartbeat, lease):
+    with pytest.raises(ValidationError):
+        Settings(
+            database_url="postgresql+psycopg://localhost/db",
+            redis_url="redis://localhost/0",
+            workflow_heartbeat_seconds=heartbeat,
+            workflow_lease_seconds=lease,
+        )

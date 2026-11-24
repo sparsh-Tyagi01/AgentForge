@@ -21,3 +21,5 @@ Stage 07 run routes: [workflow runs](workflow-runs.md).
 Stage 09 routes: [manual, webhook, and schedule triggers](triggers.md).
 
 Stage 10 routes: [execution debugger](execution-debugger.md).
+
+Stage 12 connection and OAuth routes are documented in [Connection API](connections.md).

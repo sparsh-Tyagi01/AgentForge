@@ -4,10 +4,19 @@ from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.security.egress import HOSTNAME
+
+
+class GmailClientSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    client_id: str = Field(
+        pattern=r"^[0-9]{1,24}-[A-Za-z0-9_-]{1,128}\.apps\.googleusercontent\.com$"
+    )
+    client_secret: SecretStr
 
 
 class Settings(BaseSettings):
@@ -74,6 +83,41 @@ class Settings(BaseSettings):
     public_origin: str = "https://localhost:3000"
     auth_secret: SecretStr | None = None
     session_max_seconds: int = Field(default=28800, ge=60, le=28800)
+    gmail_oauth_clients: dict[UUID, GmailClientSettings] = Field(default_factory=dict)
+    integration_account_key: SecretStr | None = None
+    vault_region: str = Field(default="", pattern=r"^(?:[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+)?$")
+    vault_kms_key_arn: str = ""
+    vault_namespace: str = Field(default="agentforge", pattern=r"^[a-z][a-z0-9-]{0,62}$")
+
+    @model_validator(mode="after")
+    def integration_configuration(self) -> "Settings":
+        if bool(self.vault_region) != bool(self.vault_kms_key_arn) or (
+            self.vault_kms_key_arn
+            and not fullmatch(
+                rf"arn:aws(?:-[a-z]+)?:kms:{self.vault_region}:[0-9]{{12}}:key/"
+                r"(?:[0-9a-f-]{36}|mrk-[0-9a-f]{32})",
+                self.vault_kms_key_arn,
+            )
+        ):
+            raise ValueError("Vault requires its AWS region and a matching customer KMS key ARN")
+        projects = [
+            client.client_id.split("-", 1)[0] for client in self.gmail_oauth_clients.values()
+        ]
+        if self.gmail_oauth_clients and (
+            not self.oidc_enabled
+            or not self.vault_region
+            or self.integration_account_key is None
+            or len(self.integration_account_key.get_secret_value()) < 32
+            or len(projects) != len(set(projects))
+            or any(
+                not 1 <= len(client.client_secret.get_secret_value()) <= 512
+                for client in self.gmail_oauth_clients.values()
+            )
+        ):
+            raise ValueError(
+                "Gmail OAuth requires OIDC, the vault and a separate project per tenant"
+            )
+        return self
 
     @model_validator(mode="after")
     def identity_configuration(self) -> "Settings":

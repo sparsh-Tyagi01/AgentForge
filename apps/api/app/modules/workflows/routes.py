@@ -179,6 +179,7 @@ def compile_for_actor(
                     Connection.status == "ACTIVE",
                     Connection.credential_ref.is_not(None),
                     Connection.revoked_at.is_(None),
+                    Connection.refresh_operation_id.is_(None),
                     (Connection.expires_at.is_(None) | (Connection.expires_at > now())),
                 )
             )

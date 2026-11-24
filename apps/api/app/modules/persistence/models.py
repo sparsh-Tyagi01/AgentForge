@@ -112,6 +112,24 @@ class WorkflowVersion(TenantEntity, Base):
     )
 
 
+OAUTH_CONNECTION_STATE = (
+    "(oauth_client_hash IS NULL AND oauth_account_hash IS NULL AND credential_version IS NULL "
+    "AND refresh_operation_id IS NULL AND oauth_exchange_started_at IS NULL "
+    "AND last_refreshed_at IS NULL AND reauthorization_required_at IS NULL "
+    "AND provider_revoke_resolved_at IS NULL AND vault_retired_at IS NULL "
+    "AND NOT revocation_unconfirmed) OR (oauth_client_hash IS NOT NULL AND provider = 'gmail' "
+    "AND (credential_version IS NULL OR (credential_ref IS NOT NULL AND expires_at IS NOT NULL "
+    "AND oauth_account_hash IS NOT NULL)) "
+    "AND (status <> 'ACTIVE' OR credential_version IS NOT NULL) "
+    "AND (refresh_operation_id IS NULL OR credential_version IS NOT NULL) "
+    "AND (reauthorization_required_at IS NULL OR status IN ('EXPIRED','REVOKED')) "
+    "AND ((status = 'REVOKED') = (revoked_at IS NOT NULL)) "
+    "AND (provider_revoke_resolved_at IS NULL OR status = 'REVOKED') "
+    "AND (NOT revocation_unconfirmed OR provider_revoke_resolved_at IS NOT NULL) "
+    "AND (vault_retired_at IS NULL OR provider_revoke_resolved_at IS NOT NULL))"
+)
+
+
 class Connection(TenantEntity, Base):
     __tablename__ = "connections"
     __table_args__ = tenant_args(
@@ -129,6 +147,15 @@ class Connection(TenantEntity, Base):
             "jsonb_typeof(granted_scopes) = 'array' AND jsonb_array_length(granted_scopes) <= 100",
             name="ck_connection_scopes",
         ).ddl_if(dialect="postgresql"),
+        CheckConstraint(OAUTH_CONNECTION_STATE, name="ck_connection_oauth_state"),
+        Index(
+            "uq_connection_oauth_account",
+            "organization_id",
+            "provider",
+            "oauth_account_hash",
+            unique=True,
+            postgresql_where=text("oauth_account_hash IS NOT NULL AND vault_retired_at IS NULL"),
+        ),
     )
     provider: Mapped[str] = mapped_column(String(64))
     credential_ref: Mapped[str | None] = mapped_column(String(2048))
@@ -137,6 +164,34 @@ class Connection(TenantEntity, Base):
     status: Mapped[str] = mapped_column(String(16), default="PENDING", server_default="PENDING")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    oauth_client_hash: Mapped[str | None] = mapped_column(String(64))
+    oauth_account_hash: Mapped[str | None] = mapped_column(String(64))
+    credential_version: Mapped[UUID | None] = mapped_column(Uuid)
+    refresh_operation_id: Mapped[UUID | None] = mapped_column(Uuid)
+    last_refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reauthorization_required_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    oauth_exchange_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    provider_revoke_resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revocation_unconfirmed: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    vault_retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class IntegrationAuthorization(TenantEntity, Base):
+    __tablename__ = "integration_authorizations"
+    __table_args__ = tenant_args(
+        "integration_authorizations",
+        tenant_fk("connections", "connection_id", delete="CASCADE", name="fk_oauth_connection"),
+        UniqueConstraint("organization_id", "connection_id", name="uq_oauth_connection"),
+        UniqueConstraint("organization_id", "state_hash", name="uq_oauth_state"),
+        UniqueConstraint("organization_id", "request_hash", name="uq_oauth_request"),
+        Index("ix_oauth_tenant_expiry", "organization_id", "expires_at"),
+    )
+    connection_id: Mapped[UUID] = mapped_column(Uuid)
+    session_id: Mapped[UUID] = mapped_column(ForeignKey("user_sessions.id", ondelete="CASCADE"))
+    state_hash: Mapped[str] = mapped_column(String(64))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Trigger(TenantEntity, Base):
@@ -848,6 +903,7 @@ TENANT_TABLES = (
     Workflow,
     WorkflowVersion,
     Connection,
+    IntegrationAuthorization,
     Trigger,
     TriggerEvent,
     WorkflowRun,

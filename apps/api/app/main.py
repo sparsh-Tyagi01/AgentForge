@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -20,6 +21,8 @@ from app.modules.debugger.routes import router as debugger_router
 from app.modules.debugger.stream import StreamBudget
 from app.modules.identity.oidc import OIDCClient
 from app.modules.identity.routes import router as identity_router
+from app.modules.integrations.routes import router as integration_router
+from app.modules.integrations.vault import CredentialVault
 from app.modules.lifecycle.routes import router as lifecycle_router
 from app.modules.runs.routes import router as runs_router
 from app.modules.triggers.routes import router as triggers_router
@@ -35,6 +38,8 @@ def create_app(
     identity_settings: Settings | None = None,
     identity_engine: Engine | None = None,
     oidc_client: OIDCClient | None = None,
+    integration_transport: httpx.BaseTransport | None = None,
+    credential_vault: CredentialVault | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -69,6 +74,8 @@ def create_app(
     application.state.identity_settings = identity_settings
     application.state.identity_engine = identity_engine
     application.state.oidc_client = oidc_client
+    application.state.integration_transport = integration_transport
+    application.state.credential_vault = credential_vault
     application.state.debugger_budget = StreamBudget()
 
     @application.exception_handler(IntegrityError)
@@ -139,6 +146,7 @@ def create_app(
     application.include_router(runs_router, prefix="/api/v1")
     application.include_router(triggers_router, prefix="/api/v1")
     application.include_router(debugger_router, prefix="/api/v1")
+    application.include_router(integration_router, prefix="/api/v1")
     return application
 
 

@@ -28,3 +28,5 @@ Stage 07 scheduling and state ownership: [workflow orchestration](workflow-orche
 Stage 09 trigger transaction and scheduler: [durable trigger acceptance](trigger-subsystem.md).
 
 Stage 10 debugger and SSE design: [execution debugger](execution-debugger.md).
+
+Stage 12 connection ownership, OAuth and secret versioning are recorded in [ADR 0006](adr/0006-oauth-connections-and-vault.md).

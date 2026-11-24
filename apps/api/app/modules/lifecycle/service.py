@@ -15,13 +15,14 @@ from app.modules.persistence.models import (
     NodeRun,
     OutboxEvent,
     RetentionPolicy,
+    TriggerEvent,
     UsageEvent,
     WorkflowRun,
 )
 
 
 def tenant_context(db: Session, organization_id: UUID) -> None:
-    # Set only after API membership authorization, or inside the privileged maintenance command.
+    # Unauthenticated ingress may use this for a scoped lookup before signature verification.
     db.execute(
         text("SELECT set_config('agentforge.organization_id', :tenant, true)"),
         {"tenant": str(organization_id)},
@@ -257,6 +258,30 @@ def apply_retention(db: Session, organization_id: UUID, batch_size: int = 100) -
             )
         )
         db.execute(text("ALTER TABLE identity_audit_logs ENABLE TRIGGER identity_audit_no_changes"))
+    # Receipts retain the deduplication key while their run exists, then follow outbox retention.
+    expired_receipts = list(
+        db.scalars(
+            select(TriggerEvent.id)
+            .where(
+                TriggerEvent.organization_id == organization_id,
+                TriggerEvent.created_at < at - timedelta(days=policy.outbox_days),
+                ~exists().where(
+                    WorkflowRun.organization_id == organization_id,
+                    WorkflowRun.id == TriggerEvent.run_id,
+                ),
+            )
+            .order_by(TriggerEvent.created_at, TriggerEvent.id)
+            .limit(batch_size)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    if expired_receipts:
+        db.execute(
+            delete(TriggerEvent).where(
+                TriggerEvent.organization_id == organization_id,
+                TriggerEvent.id.in_(expired_receipts),
+            )
+        )
     counts = RetentionCounts.model_validate({name: len(ids) for name, ids in selected.items()})
     db.add(
         IdentityAudit(
@@ -276,6 +301,7 @@ def apply_retention(db: Session, organization_id: UUID, batch_size: int = 100) -
                 "usage_days": str(policy.usage_days),
                 "audit_days": str(policy.audit_days),
                 "outbox_days": str(policy.outbox_days),
+                "trigger_events": str(len(expired_receipts)),
                 **{name: str(len(ids)) for name, ids in selected.items()},
             },
         )

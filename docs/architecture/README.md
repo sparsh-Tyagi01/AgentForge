@@ -24,3 +24,5 @@ Accepted decisions: [0001 boundaries](adr/0001-monorepo-and-contracts.md), [0002
 Stage 03 persistence and lifecycle contracts: [schema](persistence.md), [ADR 0005](adr/0005-persistence-and-retention.md). Shared SQLAlchemy metadata lives in `core/database.py`; existing identity Base imports remain compatible.
 
 Stage 07 scheduling and state ownership: [workflow orchestration](workflow-orchestration.md).
+
+Stage 09 trigger transaction and scheduler: [durable trigger acceptance](trigger-subsystem.md).

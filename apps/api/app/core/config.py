@@ -1,4 +1,5 @@
 from functools import lru_cache
+from re import fullmatch
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -31,6 +32,25 @@ class Settings(BaseSettings):
         if self.workflow_lease_seconds < self.workflow_heartbeat_seconds + 5:
             raise ValueError("workflow lease must allow heartbeat interval plus five seconds")
         return self
+
+    webhook_keys: dict[UUID, dict[str, SecretStr]] = Field(default_factory=dict)
+
+    @field_validator("webhook_keys")
+    @classmethod
+    def valid_webhook_keys(
+        cls, tenants: dict[UUID, dict[str, SecretStr]]
+    ) -> dict[UUID, dict[str, SecretStr]]:
+        keys = [
+            value.get_secret_value() for mapping in tenants.values() for value in mapping.values()
+        ]
+        if len(keys) != len(set(keys)) or any(
+            not fullmatch(r"[A-Za-z0-9_.-]{1,64}", name)
+            or not fullmatch(r"[A-Za-z0-9_-]{43,128}", secret.get_secret_value())
+            for mapping in tenants.values()
+            for name, secret in mapping.items()
+        ):
+            raise ValueError("Webhook keys must be distinct URL-safe secrets with valid key IDs")
+        return tenants
 
     http_egress_hosts: dict[UUID, tuple[str, ...]] = Field(default_factory=dict)
 

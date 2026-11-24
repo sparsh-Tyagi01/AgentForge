@@ -54,6 +54,7 @@ services:
     <<: *api
     environment:
       <<: *api-env
+      AGENTFORGE_WEBHOOK_KEYS: ${AGENTFORGE_WEBHOOK_KEYS:-}
       AGENTFORGE_OIDC_ENABLED: ${AGENTFORGE_OIDC_ENABLED:-false}
       AGENTFORGE_PUBLIC_ORIGIN: ${AGENTFORGE_PUBLIC_ORIGIN:-https://localhost:3000}
       AGENTFORGE_AUTH_SECRET: ${AGENTFORGE_AUTH_SECRET:-}
@@ -95,6 +96,13 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+  scheduler:
+    <<: *api
+    command: [python, -m, app.modules.triggers.scheduler]
+    restart: on-failure
+    depends_on:
+      postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
   web:
     build:

@@ -146,6 +146,35 @@ class Trigger(TenantEntity, Base):
         tenant_fk("workflows", "workflow_id"),
         tenant_fk("connections", "connection_id"),
         UniqueConstraint("organization_id", "workflow_id", "id", name="uq_trigger_workflow"),
+        ForeignKeyConstraint(
+            ["organization_id", "workflow_id", "version_id"],
+            [
+                "workflow_versions.organization_id",
+                "workflow_versions.workflow_id",
+                "workflow_versions.id",
+            ],
+            name="fk_trigger_published_version",
+        ),
+        UniqueConstraint("organization_id", "webhook_key_id", name="uq_trigger_webhook_key"),
+        CheckConstraint(
+            "(version_id IS NULL AND configured_by IS NULL AND webhook_key_id IS NULL) OR "
+            "(version_id IS NOT NULL AND configured_by IS NOT NULL AND connection_id IS NULL "
+            "AND type IN ('manual','webhook','cron') "
+            "AND (webhook_key_id IS NOT NULL) = (type = 'webhook') "
+            "AND (cron_expression IS NOT NULL) = (type = 'cron') "
+            "AND (next_fire_at IS NOT NULL) = (type = 'cron' AND enabled))",
+            name="ck_trigger_managed_configuration",
+        ),
+        CheckConstraint(
+            "max_active_runs BETWEEN 1 AND 8 AND rate_limit_per_minute BETWEEN 1 AND 600",
+            name="ck_trigger_limits",
+        ),
+        Index(
+            "ix_managed_trigger_due",
+            "organization_id",
+            "next_fire_at",
+            postgresql_where=text("enabled AND type = 'cron' AND version_id IS NOT NULL"),
+        ),
         json_object("config_jsonb"),
         json_object("cursor_jsonb"),
         CheckConstraint("dst_policy IN ('SKIP','FIRST','SECOND','BOTH')", name="ck_trigger_dst"),
@@ -163,6 +192,13 @@ class Trigger(TenantEntity, Base):
         ),
     )
     workflow_id: Mapped[UUID] = mapped_column(Uuid)
+    version_id: Mapped[UUID | None] = mapped_column(Uuid)
+    configured_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_trigger_configurer")
+    )
+    webhook_key_id: Mapped[str | None] = mapped_column(String(64))
+    max_active_runs: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    rate_limit_per_minute: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     connection_id: Mapped[UUID | None] = mapped_column(Uuid)
     type: Mapped[str] = mapped_column(String(64))
     config_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
@@ -174,6 +210,36 @@ class Trigger(TenantEntity, Base):
     max_catch_up: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     next_fire_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cursor_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+
+
+class TriggerEvent(TenantEntity, Base):
+    __tablename__ = "trigger_events"
+    __table_args__ = tenant_args(
+        "trigger_events",
+        ForeignKeyConstraint(
+            ["organization_id", "trigger_id"],
+            ["triggers.organization_id", "triggers.id"],
+            name="fk_trigger_event_parent",
+        ),
+        UniqueConstraint("organization_id", "trigger_id", "event_key", name="uq_trigger_event_key"),
+        CheckConstraint(
+            "event_key ~ '^[a-f0-9]{64}$' AND payload_hash ~ '^[a-f0-9]{64}$'",
+            name="ck_trigger_event_hash",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "outcome IN ('ACCEPTED','CAPACITY','MISFIRE','UNAUTHORIZED') "
+            "AND (outcome = 'ACCEPTED') = (run_id IS NOT NULL) "
+            "AND (outcome = 'ACCEPTED' OR scheduled_for IS NOT NULL)",
+            name="ck_trigger_event_outcome",
+        ),
+        Index("ix_trigger_events_rate", "organization_id", "trigger_id", "created_at"),
+    )
+    trigger_id: Mapped[UUID] = mapped_column(Uuid)
+    event_key: Mapped[str] = mapped_column(String(64))
+    payload_hash: Mapped[str] = mapped_column(String(64))
+    outcome: Mapped[str] = mapped_column(String(16))
+    run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class WorkflowRun(TenantEntity, Base):
@@ -209,6 +275,14 @@ class WorkflowRun(TenantEntity, Base):
         ),
         json_object("inputs_jsonb"),
         Index("ix_run_tenant_status", "organization_id", "status"),
+        Index(
+            "ix_runs_trigger_active",
+            "organization_id",
+            "trigger_id",
+            postgresql_where=text(
+                "trigger_id IS NOT NULL AND status IN ('PENDING','RUNNING','WAITING')"
+            ),
+        ),
         Index(
             "ix_runs_due",
             "organization_id",
@@ -666,6 +740,7 @@ TENANT_TABLES = (
     WorkflowVersion,
     Connection,
     Trigger,
+    TriggerEvent,
     WorkflowRun,
     NodeRun,
     NodeAttempt,

@@ -17,3 +17,5 @@ Sources checked during implementation: [Next.js installation](https://nextjs.org
 Stage 03 policy/preview routes: [data lifecycle](data-lifecycle.md).
 
 Stage 07 run routes: [workflow runs](workflow-runs.md).
+
+Stage 09 routes: [manual, webhook, and schedule triggers](triggers.md).

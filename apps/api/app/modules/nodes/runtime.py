@@ -28,7 +28,7 @@ from app.modules.nodes.contracts import (
     Waiting,
 )
 from app.modules.persistence.validation import validate_credential_free
-from app.modules.workflows.registry import MANUAL_INGRESS, REGISTRY, Manifest, Port
+from app.modules.workflows.registry import INGRESS_TYPES, MANUAL_INGRESS, REGISTRY, Manifest, Port
 from app.modules.workflows.schemas import MAX_FAN_IN, Outcome, PortType
 from app.security.egress import PolicyHttpAction
 
@@ -36,7 +36,7 @@ logger = logging.getLogger("agentforge")
 MAX_VALUE_BYTES = 64 * 1024
 EXECUTORS = MappingProxyType(
     {
-        ("manual.trigger", "1"): builtins.manual,
+        **{(kind, "1"): builtins.manual for kind in INGRESS_TYPES},
         ("data.constant", "1"): builtins.constant,
         ("data.transform", "1"): builtins.transform,
         ("data.boolean_field", "1"): builtins.field(bool),
@@ -108,8 +108,8 @@ def definition(manifest: Manifest, executor: NodeExecutor) -> NodeDefinition:
         for outcome in dict.fromkeys(port.outcome for port in manifest.outputs)
     }
     inputs = manifest.inputs
-    if manifest.type == "manual.trigger":
-        # The trusted manual ingress supplies this object, not a graph edge.
+    if manifest.type in INGRESS_TYPES:
+        # The trusted trigger ingress supplies this object, not a graph edge.
         inputs = MANUAL_INGRESS
     return NodeDefinition(
         manifest, executor, port_model(name + "_input", inputs), MappingProxyType(output_models)

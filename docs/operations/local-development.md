@@ -23,7 +23,7 @@ Integration tests exercise downgrade/re-upgrade only in randomly named isolated 
 
 ## Choosing a startup mode
 
-`make up` starts the API, orchestrator, worker and web as well as PostgreSQL/Redis. Host commands are an alternative development mode. Before starting host copies, run `docker compose stop api orchestrator worker web`, keep dependencies running with `docker compose up -d --wait postgres redis`, and follow the separate-terminal commands in the README. Stop host processes before switching back with `make up`.
+`make up` starts the API, orchestrator, scheduler, worker and web as well as PostgreSQL/Redis. Host commands are an alternative development mode. Before starting host copies, run `docker compose stop api orchestrator scheduler worker web`, keep dependencies running with `docker compose up -d --wait postgres redis`, and follow the separate-terminal commands in the README. Stop host processes before switching back with `make up`.
 
 Every host Python command should use `uv run --env-file .env --frozen ...` from the repository root, or have configuration explicitly exported in that same terminal. Exported shell variables take precedence over `.env`; clear stale values if you previously configured another environment. Exporting variables in one terminal does not configure another.
 
@@ -42,3 +42,5 @@ Stage 03 rollback and privileged cleanup guidance: [data lifecycle operations](d
 Stage 07 adds revision `0005_orchestration` and a dedicated daemon. See [orchestration configuration and rollback](workflow-orchestration.md).
 
 Stage 08 adds revision `0006_worker_recovery`, a dedicated external worker queue and validated lease settings. See [worker recovery operations](worker-recovery.md).
+
+Stage 09 adds revision `0007_triggers` and the PostgreSQL scheduler. See [trigger operations](triggers.md).

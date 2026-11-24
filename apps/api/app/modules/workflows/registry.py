@@ -109,10 +109,11 @@ class Manifest:
 ERROR = Port("error", "error", "error")
 EVENT = Port("event", "object")
 MANUAL_INGRESS = (EVENT,)
+INGRESS_TYPES = frozenset({"manual.trigger", "webhook.trigger", "cron.trigger"})
 MANIFESTS = (
     Manifest("manual.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
-    Manifest("webhook.trigger", EmptyConfig, outputs=(EVENT,), entry=True, executable=False),
-    Manifest("cron.trigger", EmptyConfig, outputs=(EVENT,), entry=True, executable=False),
+    Manifest("webhook.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
+    Manifest("cron.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
     Manifest(
         "github.pr_trigger",
         GitHubConfig,
@@ -287,7 +288,7 @@ def describe(manifest: Manifest) -> NodeDescription:
         retry_delay_seconds=manifest.retry_delay_seconds,
         executable=manifest.executable,
         ingress_schema=port_object_schema(MANUAL_INGRESS)
-        if manifest.type == "manual.trigger"
+        if manifest.type in INGRESS_TYPES
         else None,
         side_effect="read" if manifest.capability else "none",
     )

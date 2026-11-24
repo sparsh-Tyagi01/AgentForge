@@ -1,6 +1,6 @@
 # AgentForge
 
-Production-oriented multi-tenant AI workflow automation. Stages 01–08 cover infrastructure, tenant identity and storage, workflow compilation, the node SDK, immutable workflow releases durable manual execution and worker recovery.
+Production-oriented multi-tenant AI workflow automation. Stages 01–09 cover infrastructure, tenant identity and storage, workflow compilation, the node SDK, immutable workflow releases durable workflow execution, worker recovery and managed triggers.
 
 ## Local environment
 
@@ -15,14 +15,14 @@ curl --fail http://127.0.0.1:8000/api/v1/health/ready
 curl --fail http://127.0.0.1:3000/api/healthz
 ```
 
-Compose runs PostgreSQL/pgvector, password-protected Redis, a one-shot Alembic migrator, API, orchestrator, Celery worker and Next.js. Ports bind to loopback. Docker builds use locked installs. `make up` waits for actual health checks and migration success. The pgvector **image** contains the extension; Stage 01 does not enable it or create embedding tables.
+Compose runs PostgreSQL/pgvector, password-protected Redis, a one-shot Alembic migrator, API, orchestrator, scheduler, Celery worker and Next.js. Ports bind to loopback. Docker builds use locked installs. `make up` waits for actual health checks and migration success. The pgvector **image** contains the extension; Stage 01 does not enable it or create embedding tables.
 
-After `make up`, the API, orchestrator, worker and web are already running in Docker. Open http://localhost:3000; do not also start host copies on the same ports or with the same worker name.
+After `make up`, the API, orchestrator, scheduler, worker and web are already running in Docker. Open http://localhost:3000; do not also start host copies on the same ports or with the same worker name.
 
 To switch to host development, first stop the Docker application containers and keep their dependencies running:
 
 ```sh
-docker compose stop api orchestrator worker web
+docker compose stop api orchestrator scheduler worker web
 docker compose up -d --wait postgres redis
 uv run --env-file .env --frozen alembic -c apps/api/alembic.ini upgrade head
 ```
@@ -45,7 +45,12 @@ uv run --env-file .env --frozen python -m app.modules.runs.daemon
 ```
 
 ```sh
-# Terminal 4: web
+# Terminal 4: scheduler
+uv run --env-file .env --frozen python -m app.modules.triggers.scheduler
+```
+
+```sh
+# Terminal 5: web
 npm run dev
 ```
 
@@ -84,3 +89,5 @@ Stage 06 adds [workflow lifecycle APIs](docs/api/workflows.md) for revision-safe
 Stage 07 adds [durable run APIs](docs/api/workflow-runs.md), [execution semantics](docs/architecture/workflow-orchestration.md), an [orchestrator runbook](docs/operations/workflow-orchestration.md), and a [delivery report](docs/operations/stage07-delivery.md).
 
 Stage 08 adds renewable worker leases, dead letters and explicit replay. See the [worker recovery runbook](docs/operations/worker-recovery.md) and [delivery report](docs/operations/stage08-delivery.md).
+
+Stage 09 adds [managed trigger APIs](docs/api/triggers.md), [durable acceptance semantics](docs/architecture/trigger-subsystem.md), and a [trigger runbook](docs/operations/triggers.md).

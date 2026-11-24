@@ -1,25 +1,19 @@
 """Manual admission, tenant-scoped run inspection and cooperative cancellation."""
 
-import json
-from datetime import timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import ValidationError
-from sqlalchemy import func, select
-from sqlalchemy.exc import DataError
+from sqlalchemy import select
 
 from app.modules.identity.routes import IdempotencyKey, audit
-from app.modules.nodes.runtime import value_guard
 from app.modules.persistence.models import (
-    JsonObject,
     NodeAttempt,
     NodeRun,
     RunDeadLetter,
-    Workflow,
     WorkflowRun,
     WorkflowVersion,
 )
+from app.modules.runs.admission import admit, validate_event
 from app.modules.runs.contracts import (
     RUN_DONE,
     AttemptRecovery,
@@ -33,8 +27,7 @@ from app.modules.runs.contracts import (
     RunSummary,
     StartRun,
 )
-from app.modules.runs.json_limits import safe_database_object
-from app.modules.runs.orchestrator import MAX_CLAIMS, advance, database_now, lock_run, read_plan
+from app.modules.runs.orchestrator import MAX_CLAIMS, database_now, lock_run, read_plan
 from app.modules.workflows.lifecycle_routes import (
     MUTATION,
     Access,
@@ -47,15 +40,11 @@ from app.modules.workflows.lifecycle_routes import (
     operation,
     save_key,
 )
-from app.modules.workflows.lifecycle_service import digest_payload, safe_json
-from app.modules.workflows.registry import REGISTRY
-from app.modules.workflows.routes import compile_for_actor
-from app.modules.workflows.schemas import MAX_BODY_BYTES, MAX_NODES, WorkflowV1
+from app.modules.workflows.lifecycle_service import digest_payload
+from app.modules.workflows.schemas import MAX_BODY_BYTES, MAX_NODES
 from app.security.identity import DB, auth_settings
 
 router = APIRouter(tags=["runs"], route_class=WorkflowJSONRoute, max_body_size=MAX_BODY_BYTES)
-ORG_LIMIT = 64
-WORKFLOW_LIMIT = 8
 
 
 def snapshot(run: WorkflowRun) -> RunSummary:
@@ -80,13 +69,7 @@ def start(
     request: Request,
 ) -> RunSummary:
     workflow = load_workflow(db, access, workflow_id, lock=True)
-    try:
-        safe_json(body.event)
-        value_guard({"event": body.event})
-        if not safe_database_object(db, body.event):
-            raise HTTPException(422)
-    except (ValueError, RecursionError, DataError) as exc:
-        raise HTTPException(422) from exc
+    validate_event(db, body.event)
     digest = digest_payload(body.model_dump(mode="json"))
     scope = operation("run", access, workflow_id)
     replay = lookup_key(db, access, scope, key, digest)
@@ -117,84 +100,9 @@ def start(
             raise HTTPException(409)
     else:
         version = load_version(db, access, workflow_id, body.version_id)
-    run = admit(db, access, request, workflow, version, body.event)
+    run = admit(db, access, auth_settings(request), workflow, version, body.event)
     save_key(db, access, scope, key, digest, run.id, run_id=run.id)
     return snapshot(run)
-
-
-def admit(
-    db: DB,
-    access: Access,
-    request: Request,
-    workflow: Workflow,
-    version: WorkflowVersion,
-    event: JsonObject,
-    *,
-    source_run_id: UUID | None = None,
-) -> WorkflowRun:
-    try:
-        graph = WorkflowV1.model_validate(version.graph_jsonb)
-    except ValidationError as exc:
-        raise HTTPException(422) from exc
-    result = compile_for_actor(
-        graph, access.organization_id, access.role, db, auth_settings(request)
-    )
-    plan = result.plan
-    if plan is None:
-        raise HTTPException(422)
-    if next(node.type for node in plan.nodes if node.id == plan.entry_node) != "manual.trigger":
-        raise HTTPException(422)
-    if any(not REGISTRY[(node.type, node.version)].executable for node in plan.nodes):
-        raise HTTPException(422)
-
-    active = (
-        select(func.count())
-        .select_from(WorkflowRun)
-        .where(
-            WorkflowRun.organization_id == access.organization_id,
-            WorkflowRun.status.not_in(RUN_DONE),
-            WorkflowRun.plan_jsonb.is_not(None),
-        )
-    )
-    if (db.scalar(active) or 0) >= ORG_LIMIT or (
-        db.scalar(active.where(WorkflowRun.workflow_id == workflow.id)) or 0
-    ) >= WORKFLOW_LIMIT:
-        raise HTTPException(429)
-    at = database_now(db)
-    plan_data = plan.model_dump(mode="json")
-    plan_data["canonical_json"] = ""  # immutable source already lives in the version row
-    if len(json.dumps(plan_data)) > 1048576:
-        raise HTTPException(422)
-    run = WorkflowRun(
-        organization_id=access.organization_id,
-        workflow_id=workflow.id,
-        workflow_version_id=version.id,
-        inputs_jsonb=event,
-        replayed_from_run_id=source_run_id,
-        plan_jsonb=plan_data,
-        requested_by=access.actor.id,
-        deadline_at=at + timedelta(seconds=plan.limits.deadline_seconds),
-        next_tick_at=at,
-    )
-    db.add(run)
-    db.flush()
-    db.add_all(
-        [
-            NodeRun(organization_id=access.organization_id, run_id=run.id, node_id=node.id)
-            for node in plan.nodes
-        ]
-    )
-    db.flush()
-    advance(db, run, at=at)
-    audit(
-        db,
-        access.actor,
-        "run.accepted",
-        run.id,
-        access.organization_id,
-        {"workflow_id": str(workflow.id), "version_id": str(version.id)},
-    )
-    return run
 
 
 def read_run(db: DB, access: Access, run_id: UUID) -> WorkflowRun:
@@ -383,7 +291,18 @@ def replay_run(
     if workflow.archived_at is not None:
         raise HTTPException(409)
     version = load_version(db, access, source.workflow_id, body.version_id)
-    run = admit(db, access, request, workflow, version, source.inputs_jsonb, source_run_id=run_id)
+    plan = read_plan(source)
+    entry_type = next(item.type for item in plan.nodes if item.id == plan.entry_node)
+    run = admit(
+        db,
+        access,
+        auth_settings(request),
+        workflow,
+        version,
+        source.inputs_jsonb,
+        source_run_id=run_id,
+        entry_type=entry_type,
+    )
     save_key(db, access, scope, key, digest, run.id, run_id=run.id)
     audit(
         db,

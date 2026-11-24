@@ -90,4 +90,4 @@ Stage 07 adds [durable run APIs](docs/api/workflow-runs.md), [execution semantic
 
 Stage 08 adds renewable worker leases, dead letters and explicit replay. See the [worker recovery runbook](docs/operations/worker-recovery.md) and [delivery report](docs/operations/stage08-delivery.md).
 
-Stage 09 adds [managed trigger APIs](docs/api/triggers.md), [durable acceptance semantics](docs/architecture/trigger-subsystem.md), and a [trigger runbook](docs/operations/triggers.md).
+Stage 09 adds [managed trigger APIs](docs/api/triggers.md), [durable acceptance semantics](docs/architecture/trigger-subsystem.md), a [trigger runbook](docs/operations/triggers.md), and a [delivery report](docs/operations/stage09-delivery.md).

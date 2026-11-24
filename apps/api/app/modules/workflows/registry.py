@@ -137,12 +137,50 @@ class NodeDescription(Contract):
     inputs: tuple[PortDescription, ...]
     outputs: tuple[PortDescription, ...]
     config_schema: dict[str, JsonValue]
+    input_schema: dict[str, JsonValue]
+    output_schema: dict[str, JsonValue]
     capabilities: tuple[str, ...]
     credential_provider: str | None
     required_scopes: tuple[str, ...]
     timeout_seconds: int
     max_attempts: Literal[1] = 1
     side_effect: Literal["none", "read"]
+
+
+def port_object_schema(ports: tuple[Port, ...]) -> dict[str, JsonValue]:
+    properties: dict[str, JsonValue] = {}
+    for port in ports:
+        value: dict[str, JsonValue]
+        if port.type == "json":
+            value = {}
+        elif port.type == "error":
+            value = {
+                "type": "object",
+                "required": ["code"],
+                "properties": {"code": {"type": "string"}},
+            }
+        else:
+            value = {"type": port.type}
+        properties[port.name] = (
+            {"type": "array", "minItems": 1, "items": value} if port.variadic else value
+        )
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": list(properties),
+        "properties": properties,
+    }
+
+
+def output_schema(manifest: Manifest) -> dict[str, JsonValue]:
+    outcomes = dict.fromkeys(port.outcome for port in manifest.outputs)
+    variants: list[JsonValue] = [
+        port_object_schema(tuple(port for port in manifest.outputs if port.outcome == outcome))
+        for outcome in outcomes
+    ]
+    if len(variants) == 1:
+        return port_object_schema(manifest.outputs)
+    return {"oneOf": variants}
 
 
 def describe(manifest: Manifest) -> NodeDescription:
@@ -163,6 +201,8 @@ def describe(manifest: Manifest) -> NodeDescription:
         inputs=tuple(map(port, manifest.inputs)),
         outputs=tuple(map(port, manifest.outputs)),
         config_schema=config_schema,
+        input_schema=port_object_schema(manifest.inputs),
+        output_schema=output_schema(manifest),
         capabilities=(manifest.capability,) if manifest.capability else (),
         credential_provider=manifest.provider,
         required_scopes=manifest.scopes,

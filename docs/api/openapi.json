@@ -454,6 +454,13 @@
             "title": "Entry",
             "type": "boolean"
           },
+          "input_schema": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Input Schema",
+            "type": "object"
+          },
           "inputs": {
             "items": {
               "$ref": "#/components/schemas/PortDescription"
@@ -466,6 +473,13 @@
             "default": 1,
             "title": "Max Attempts",
             "type": "integer"
+          },
+          "output_schema": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Output Schema",
+            "type": "object"
           },
           "outputs": {
             "items": {
@@ -509,6 +523,8 @@
           "inputs",
           "outputs",
           "config_schema",
+          "input_schema",
+          "output_schema",
           "capabilities",
           "credential_provider",
           "required_scopes",

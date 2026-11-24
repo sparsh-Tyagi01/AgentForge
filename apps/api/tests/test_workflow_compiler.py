@@ -198,3 +198,14 @@ def test_unknown_endpoint_and_self_cycle():
     assert compile_doc(graph).errors[0].code == "unknown_endpoint"
     graph["edges"] = [edge("delay", "output", "delay")]
     assert compile_doc(graph).errors[0].code == "cycle"
+
+
+def test_manifest_schemas_distinguish_variadic_inputs_and_exclusive_outputs():
+    from app.modules.workflows.registry import REGISTRY, describe
+
+    merge = describe(REGISTRY["logic.merge", "1"])
+    assert merge.input_schema["properties"]["items"]["type"] == "array"
+    condition = describe(REGISTRY["logic.condition", "1"])
+    variants = condition.output_schema["oneOf"]
+    assert [variant["required"] for variant in variants] == [["true"], ["false"], ["error"]]
+    assert condition.config_schema["properties"]["predicate"]["type"] == "string"

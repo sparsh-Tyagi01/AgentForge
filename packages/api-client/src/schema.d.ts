@@ -521,6 +521,10 @@ export interface components {
             credential_provider: string | null;
             /** Entry */
             entry: boolean;
+            /** Input Schema */
+            input_schema: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
             /** Inputs */
             inputs: components["schemas"]["PortDescription"][];
             /**
@@ -529,6 +533,10 @@ export interface components {
              * @constant
              */
             max_attempts: 1;
+            /** Output Schema */
+            output_schema: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
             /** Outputs */
             outputs: components["schemas"]["PortDescription"][];
             /** Required Scopes */

@@ -69,3 +69,5 @@ See [operations](docs/operations/local-development.md), [health/API contract](do
 Stage 02 acceptance evidence and full change inventory: [delivery report](docs/operations/stage02-delivery.md).
 
 Stage 03 acceptance evidence and complete change inventory: [delivery report](docs/operations/stage03-delivery.md).
+
+Stage 04 adds tenant-scoped workflow validation and a versioned node catalog. See the [compiler API](docs/api/workflow-compiler.md) and [graph semantics](docs/architecture/workflow-compiler.md).

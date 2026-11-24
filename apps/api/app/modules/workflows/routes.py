@@ -1,0 +1,173 @@
+import json
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from sqlalchemy import select
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.modules.identity.schemas import Role
+from app.modules.lifecycle.service import tenant_context
+from app.modules.persistence.models import Connection
+from app.modules.workflows.compiler import compile_workflow
+from app.modules.workflows.registry import MANIFESTS, Manifest, NodeDescription, describe
+from app.modules.workflows.schemas import MAX_BODY_BYTES, CompilationResult, Issue, WorkflowV1
+from app.security.identity import DB, Human, authorize, csrf, now
+
+KNOWN_FIELDS = frozenset(
+    {
+        "schema_version",
+        "workflow_id",
+        "name",
+        "nodes",
+        "edges",
+        "settings",
+        "id",
+        "type",
+        "version",
+        "config",
+        "source",
+        "source_port",
+        "target",
+        "target_port",
+        "timeout_seconds",
+        "max_parallel_nodes",
+    }
+)
+
+
+def invalid_body(code: str, message: str, status: int) -> JSONResponse:
+    result = CompilationResult(valid=False, errors=(Issue(code=code, path="", message=message),))
+    return JSONResponse(result.model_dump(mode="json"), status_code=status)
+
+
+def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON object key")
+    return result
+
+
+def reject_nonfinite(value: str) -> None:
+    raise ValueError("Non-finite JSON constant")
+
+
+class CompilerRequest(Request):
+    async def json(self) -> Any:
+        return json.loads(
+            await self.body(), object_pairs_hook=unique_object, parse_constant=reject_nonfinite
+        )
+
+
+class CompilerRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def bounded(request: Request) -> Response:
+            if request.method != "POST":
+                return await handle(request)
+            try:
+                return await handle(CompilerRequest(request.scope, receive=request.receive))
+            except StarletteHTTPException as exc:
+                if exc.status_code == 413:
+                    return invalid_body("document_too_large", "Workflow exceeds byte limit", 413)
+                if exc.status_code == 400:
+                    return invalid_body(
+                        "invalid_document", "Workflow body could not be parsed", 400
+                    )
+                raise
+            except RequestValidationError as exc:
+                issues = []
+                for error in exc.errors()[:64]:
+                    location = error["loc"]
+                    if not location or location[0] != "body":
+                        raise
+                    safe_parts = []
+                    for item in location[1:]:
+                        if isinstance(item, int) or item in KNOWN_FIELDS:
+                            safe_parts.append(str(item))
+                        else:
+                            break
+                    issues.append(
+                        Issue(
+                            code="invalid_document",
+                            path="".join("/" + part for part in safe_parts),
+                            message="Field does not match workflow schema",
+                        )
+                    )
+                result = CompilationResult(valid=False, errors=tuple(issues))
+                return JSONResponse(result.model_dump(mode="json"), status_code=422)
+
+        return bounded
+
+
+router = APIRouter(tags=["workflow-compiler"], route_class=CompilerRoute)
+BASE = "/organizations/{organization_id}/workflow-compiler"
+
+
+def require_compiler(organization_id: UUID, actor: Human, db: DB) -> Role:
+    role = authorize(db, actor, organization_id, "organization:read")
+    if role not in {"owner", "admin", "editor"}:
+        raise HTTPException(403)
+    return role
+
+
+CompilerRole = Annotated[Role, Depends(require_compiler)]
+
+
+@router.get(
+    BASE + "/nodes",
+    response_model=tuple[NodeDescription, ...],
+    operation_id="listWorkflowNodeManifests",
+)
+def list_nodes(role: CompilerRole) -> tuple[NodeDescription, ...]:
+    return tuple(describe(m) for m in MANIFESTS if m.capability is None or role != "editor")
+
+
+@router.post(
+    BASE + "/validate",
+    response_model=CompilationResult,
+    responses={
+        400: {"model": CompilationResult},
+        413: {"model": CompilationResult},
+        422: {"model": CompilationResult},
+    },
+    max_body_size=MAX_BODY_BYTES,
+    dependencies=[Depends(csrf)],
+    operation_id="validateWorkflow",
+)
+def validate(
+    organization_id: UUID, graph: WorkflowV1, role: CompilerRole, db: DB, response: Response
+) -> CompilationResult:
+    checked: dict[tuple[str, str, tuple[str, ...]], bool] = {}
+
+    def allow(manifest: Manifest, connection_id: str) -> bool:
+        if role not in {"owner", "admin"} or manifest.provider is None:
+            return False
+        key = (connection_id, manifest.provider, manifest.scopes)
+        if key not in checked:
+            tenant_context(db, organization_id)
+            scopes = db.scalar(
+                select(Connection.granted_scopes).where(
+                    Connection.organization_id == organization_id,
+                    Connection.id == UUID(connection_id),
+                    Connection.provider == manifest.provider,
+                    Connection.status == "ACTIVE",
+                    Connection.credential_ref.is_not(None),
+                    Connection.revoked_at.is_(None),
+                    (Connection.expires_at.is_(None) | (Connection.expires_at > now())),
+                )
+            )
+            checked[key] = scopes is not None and set(manifest.scopes).issubset(
+                scope for scope in scopes if isinstance(scope, str)
+            )
+        return checked[key]
+
+    result = compile_workflow(graph, allow=allow)
+    if not result.valid:
+        response.status_code = 422
+    return result

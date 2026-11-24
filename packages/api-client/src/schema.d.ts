@@ -298,10 +298,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization_id}/workflow-compiler/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Nodes */
+        get: operations["listWorkflowNodeManifests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization_id}/workflow-compiler/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate */
+        post: operations["validateWorkflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Binding */
+        Binding: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "success" | "true" | "false" | "error";
+            /** Source */
+            source: string;
+            /** Source Port */
+            source_port: string;
+            /** Target Port */
+            target_port: string;
+        };
+        /** Branch */
+        Branch: {
+            /** Node Id */
+            node_id: string;
+            /** Possible Nodes */
+            possible_nodes: string[];
+            /**
+             * Selected Port
+             * @enum {string}
+             */
+            selected_port: "true" | "false";
+        };
+        /** CompilationResult */
+        CompilationResult: {
+            /**
+             * Errors
+             * @default []
+             */
+            errors: components["schemas"]["Issue"][];
+            plan?: components["schemas"]["CompiledWorkflow"] | null;
+            /** Valid */
+            valid: boolean;
+        };
+        /** CompiledWorkflow */
+        CompiledWorkflow: {
+            /** Branches */
+            branches: components["schemas"]["Branch"][];
+            /** Canonical Json */
+            canonical_json: string;
+            /** Capabilities */
+            capabilities: string[];
+            /**
+             * Compiler Version
+             * @default 1
+             * @constant
+             */
+            compiler_version: 1;
+            /** Content Hash */
+            content_hash: string;
+            /** Entry Node */
+            entry_node: string;
+            limits: components["schemas"]["ExecutionLimits"];
+            /** Nodes */
+            nodes: components["schemas"]["NodePlan"][];
+            /**
+             * Schema Version
+             * @default 1
+             * @constant
+             */
+            schema_version: 1;
+            /** Topological Order */
+            topological_order: string[];
+        };
         /** DependencyChecks */
         DependencyChecks: {
             /**
@@ -314,6 +415,17 @@ export interface components {
              * @enum {string}
              */
             redis: "ok" | "unavailable";
+        };
+        /** EdgeV1 */
+        EdgeV1: {
+            /** Source */
+            source: string;
+            /** Source Port */
+            source_port: string;
+            /** Target */
+            target: string;
+            /** Target Port */
+            target_port: string;
         };
         /** ErrorDetail */
         ErrorDetail: {
@@ -330,6 +442,21 @@ export interface components {
         /** ErrorResponse */
         ErrorResponse: {
             error: components["schemas"]["ErrorDetail"];
+        };
+        /** ExecutionLimits */
+        ExecutionLimits: {
+            /** Conservative Work Seconds */
+            conservative_work_seconds: number;
+            /** Deadline Seconds */
+            deadline_seconds: number;
+            /** Depth */
+            depth: number;
+            /** Edge Count */
+            edge_count: number;
+            /** Max Parallel Nodes */
+            max_parallel_nodes: number;
+            /** Node Count */
+            node_count: number;
         };
         /** HealthResponse */
         HealthResponse: {
@@ -351,6 +478,16 @@ export interface components {
              */
             status: "ok";
         };
+        /** Issue */
+        Issue: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Path */
+            path: string;
+        };
+        JsonValue: unknown;
         /** MembershipInput */
         MembershipInput: {
             /**
@@ -372,6 +509,75 @@ export interface components {
              */
             user_id: string;
         };
+        /** NodeDescription */
+        NodeDescription: {
+            /** Capabilities */
+            capabilities: string[];
+            /** Config Schema */
+            config_schema: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Credential Provider */
+            credential_provider: string | null;
+            /** Entry */
+            entry: boolean;
+            /** Inputs */
+            inputs: components["schemas"]["PortDescription"][];
+            /**
+             * Max Attempts
+             * @default 1
+             * @constant
+             */
+            max_attempts: 1;
+            /** Outputs */
+            outputs: components["schemas"]["PortDescription"][];
+            /** Required Scopes */
+            required_scopes: string[];
+            /**
+             * Side Effect
+             * @enum {string}
+             */
+            side_effect: "none" | "read";
+            /** Timeout Seconds */
+            timeout_seconds: number;
+            /** Type */
+            type: string;
+            /** Version */
+            version: string;
+        };
+        /** NodePlan */
+        NodePlan: {
+            /** Bindings */
+            bindings: components["schemas"]["Binding"][];
+            /** Dependencies */
+            dependencies: string[];
+            /** Id */
+            id: string;
+            /**
+             * Join
+             * @enum {string}
+             */
+            join: "all_required" | "all_active" | "any_success";
+            /** Timeout Seconds */
+            timeout_seconds: number;
+            /** Type */
+            type: string;
+            /** Version */
+            version: string;
+        };
+        /** NodeV1 */
+        NodeV1: {
+            /** Config */
+            config: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Id */
+            id: string;
+            /** Type */
+            type: string;
+            /** Version */
+            version: string;
+        };
         /** OrganizationInput */
         OrganizationInput: {
             /** Name */
@@ -386,6 +592,23 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /** PortDescription */
+        PortDescription: {
+            /** Name */
+            name: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "success" | "true" | "false" | "error";
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "json" | "object" | "array" | "string" | "boolean" | "integer" | "error";
+            /** Variadic */
+            variadic: boolean;
         };
         /** ReadinessResponse */
         ReadinessResponse: {
@@ -609,6 +832,19 @@ export interface components {
             expires_at: string;
             user: components["schemas"]["UserOutput"];
         };
+        /** SettingsV1 */
+        SettingsV1: {
+            /**
+             * Max Parallel Nodes
+             * @default 8
+             */
+            max_parallel_nodes: number;
+            /**
+             * Timeout Seconds
+             * @default 1800
+             */
+            timeout_seconds: number;
+        };
         /** Success */
         Success: {
             /**
@@ -629,6 +865,23 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /** WorkflowV1 */
+        WorkflowV1: {
+            /** Edges */
+            edges: components["schemas"]["EdgeV1"][];
+            /** Name */
+            name: string;
+            /** Nodes */
+            nodes: components["schemas"]["NodeV1"][];
+            /**
+             * Schema Version
+             * @constant
+             */
+            schema_version: 1;
+            settings?: components["schemas"]["SettingsV1"];
+            /** Workflow Id */
+            workflow_id: string;
         };
     };
     responses: never;
@@ -2533,6 +2786,201 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listWorkflowNodeManifests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeDescription"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    validateWorkflow: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-CSRF-Token"?: string | null;
+                Origin?: string | null;
+            };
+            path: {
+                organization_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompilationResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompilationResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompilationResult"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompilationResult"];
                 };
             };
             /** @description Internal Server Error */

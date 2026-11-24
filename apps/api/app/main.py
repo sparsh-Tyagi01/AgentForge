@@ -19,6 +19,7 @@ from app.core.logging import configure_logging
 from app.modules.identity.oidc import OIDCClient
 from app.modules.identity.routes import router as identity_router
 from app.modules.lifecycle.routes import router as lifecycle_router
+from app.modules.workflows.routes import router as compiler_router
 
 logger = logging.getLogger("agentforge")
 
@@ -48,7 +49,7 @@ def create_app(
 
     application = FastAPI(
         title="AgentForge API",
-        version="0.3.0",
+        version="0.4.0",
         lifespan=lifespan,
         description=(
             "AgentForge infrastructure and identity API. "
@@ -127,6 +128,7 @@ def create_app(
     application.include_router(router, prefix="/api/v1")
     application.include_router(identity_router, prefix="/api/v1")
     application.include_router(lifecycle_router, prefix="/api/v1")
+    application.include_router(compiler_router, prefix="/api/v1")
     return application
 
 

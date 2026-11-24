@@ -1,0 +1,142 @@
+{
+  "$defs": {
+    "EdgeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Source",
+          "type": "string"
+        },
+        "source_port": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Source Port",
+          "type": "string"
+        },
+        "target": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Target",
+          "type": "string"
+        },
+        "target_port": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Target Port",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "source_port",
+        "target",
+        "target_port"
+      ],
+      "title": "EdgeV1",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "NodeV1": {
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Config",
+          "type": "object"
+        },
+        "id": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "pattern": "^[a-z][a-z0-9_.]{0,95}$",
+          "title": "Type",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^[1-9][0-9]{0,5}$",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "version",
+        "config"
+      ],
+      "title": "NodeV1",
+      "type": "object"
+    },
+    "SettingsV1": {
+      "additionalProperties": false,
+      "properties": {
+        "max_parallel_nodes": {
+          "default": 8,
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Max Parallel Nodes",
+          "type": "integer"
+        },
+        "timeout_seconds": {
+          "default": 1800,
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        }
+      },
+      "title": "SettingsV1",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "edges": {
+      "items": {
+        "$ref": "#/$defs/EdgeV1"
+      },
+      "maxItems": 512,
+      "title": "Edges",
+      "type": "array"
+    },
+    "name": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/NodeV1"
+      },
+      "maxItems": 128,
+      "minItems": 1,
+      "title": "Nodes",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "settings": {
+      "$ref": "#/$defs/SettingsV1"
+    },
+    "workflow_id": {
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+      "title": "Workflow Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "workflow_id",
+    "name",
+    "nodes",
+    "edges"
+  ],
+  "title": "WorkflowV1",
+  "type": "object"
+}

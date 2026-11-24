@@ -428,3 +428,54 @@ def test_same_tenant_parent_pairs_must_still_match(pg_identity):
                 )
             )
             db.flush()
+
+
+def test_migrations_on_a_real_clean_database():
+    import os
+    import subprocess
+    from pathlib import Path
+
+    from app.core.config import Settings
+    from sqlalchemy import create_engine
+    from sqlalchemy.engine import make_url
+
+    if os.environ.get("AGENTFORGE_INTEGRATION") != "1":
+        pytest.skip("integration services required")
+    settings = Settings()
+    assert settings.environment == "test"
+    database_name = "af_stage03_test_" + uuid4().hex
+    admin = create_engine(settings.database_url.get_secret_value(), isolation_level="AUTOCOMMIT")
+    target = make_url(settings.database_url.get_secret_value()).set(database=database_name)
+    target = target.difference_update_query(["options"])
+    environment = {
+        **os.environ,
+        "AGENTFORGE_DATABASE_URL": target.render_as_string(hide_password=False),
+    }
+    root = Path(__file__).resolve().parents[4]
+    with admin.connect() as connection:
+        connection.execute(text(f"CREATE DATABASE {database_name}"))
+    try:
+        for command, revision in [("upgrade", "head"), ("downgrade", "base"), ("upgrade", "head")]:
+            subprocess.run(
+                ["alembic", "-c", "apps/api/alembic.ini", command, revision],
+                cwd=root,
+                env=environment,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+        check = subprocess.run(
+            ["alembic", "-c", "apps/api/alembic.ini", "check"],
+            cwd=root,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert "No new upgrade operations detected" in check.stdout
+    finally:
+        with admin.connect() as connection:
+            connection.execute(text(f"DROP DATABASE {database_name} WITH (FORCE)"))
+        admin.dispose()

@@ -1,4 +1,4 @@
-# AgentForge architecture (Stages 01–02)
+# AgentForge architecture (Stages 01–03)
 
 The Engineering Specification v1.0 (November 2026), chapters 21 and 24, defines the target. Stage 01 establishes infrastructure; Stage 02 adds identity and tenant authorization without implementing workflow capabilities.
 
@@ -20,3 +20,5 @@ The API and worker share one Python distribution and configuration. PostgreSQL i
 Stage 02 identity models and routes live in `apps/api/app/modules/identity`; reusable authentication, CSRF and authorization dependencies live in `apps/api/app/security/identity.py`. See [ADR 0004](adr/0004-identity-and-authorization.md). Future engine state transitions, outbox, immutable workflow versions, RLS, LangGraph, LiteLLM, React Flow and Zustand belong to their requested stages. Adding them now would establish unreviewed product contracts. Any future tenant-owned query and tool action must authorize the principal and enforce tenant ownership at the server boundary; opaque IDs and tenant headers alone confer no authority.
 
 Accepted decisions: [0001 boundaries](adr/0001-monorepo-and-contracts.md), [0002 reproducibility](adr/0002-reproducible-development.md), [0003 health and security](adr/0003-health-and-security-boundary.md).
+
+Stage 03 persistence and lifecycle contracts: [schema](persistence.md), [ADR 0005](adr/0005-persistence-and-retention.md). Shared SQLAlchemy metadata lives in `core/database.py`; existing identity Base imports remain compatible.

@@ -17,7 +17,7 @@ Configuration reads the environment only. There are no production secret default
 
 ## Migrations and rollback
 
-Stage 01 baseline `0001_baseline` is empty; Stage 02 `0002_identity` adds persistent identity data and database guards. Run `uv run --env-file .env --frozen alembic -c apps/api/alembic.ini upgrade head` to apply the current schema. See [identity operations](identity.md) for configuration and rollback. Downgrading to the baseline/base now deletes all Stage 02 data; never run the old baseline smoke sequence on an application database.
+Stage 01 baseline `0001_baseline` is empty; Stage 02 `0002_identity`/`0003_identity_audit_context` add identity data; Stage 03 `0004_persistence` adds tenant-owned runtime storage and lifecycle guards. Run `uv run --env-file .env --frozen alembic -c apps/api/alembic.ini upgrade head` to apply the current schema. See [identity operations](identity.md) for configuration and rollback. Downgrading to the baseline/base now deletes all Stage 02 data; never run the old baseline smoke sequence on an application database.
 
 Integration tests exercise downgrade/re-upgrade only in randomly named isolated PostgreSQL schemas and require `AGENTFORGE_ENVIRONMENT=test`. Do not run the integration suite against a production database.
 
@@ -36,3 +36,5 @@ Every host Python command should use `uv run --env-file .env --frozen ...` from 
 `docker compose ps -a` shows dependency and application health. `docker compose logs api worker migrate` provides startup diagnostics; inspect locally and sanitize before sharing. A PostgreSQL or Redis outage should make API readiness 503 while liveness remains 200. Worker health requires a reply from its exact node name. Broker failure prevents worker control ping from succeeding; PostgreSQL availability is separately measured by API readiness. Stage 01 does not validate application schema or run recovery.
 
 If Docker is unavailable, install locked dependencies and run unit checks; these do not prove Compose readiness. Host PostgreSQL/Redis can exercise integration checks, but cannot prove Docker image builds. CI provides a separate full-stack boot gate. No AWS resources are created in Stage 01.
+
+Stage 03 rollback and privileged cleanup guidance: [data lifecycle operations](data-lifecycle.md). Downgrade to the identity baseline now also deletes all Stage 03 domain data.

@@ -13,3 +13,5 @@ API errors use `{ "error": { "code", "message", "request_id" } }`; API responses
 `openapi.json` is generated from FastAPI without loading credentials or connecting to dependencies. The web-only health path uses the same generated response type but is not an API backend route. Run `make contracts` after contract changes and commit both OpenAPI and generated TypeScript. Generated declarations provide compile-time validation; future clients receiving untrusted API payloads must add runtime parsing at their data boundary.
 
 Sources checked during implementation: [Next.js installation](https://nextjs.org/docs/app/getting-started/installation), [FastAPI lifespan](https://fastapi.tiangolo.com/advanced/events/), [Celery monitoring](https://docs.celeryq.dev/en/stable/userguide/monitoring.html).
+
+Stage 03 policy/preview routes: [data lifecycle](data-lifecycle.md).

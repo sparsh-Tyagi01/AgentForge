@@ -1,6 +1,6 @@
 # AgentForge
 
-Production-oriented multi-tenant AI workflow automation. **Stages 01–02:** infrastructure, OIDC sessions, organizations, memberships, role authorization and scoped service accounts. Workflow execution, integrations and agents are not implemented yet.
+Production-oriented multi-tenant AI workflow automation. **Stages 01–03:** infrastructure, identity/authorization, tenant-owned persistence and opt-in data retention. Workflow execution, integrations and agents are not implemented yet.
 
 ## Local environment
 
@@ -54,6 +54,12 @@ Follow [Stage 02 configuration](docs/operations/identity.md) to register a real 
 
 `GET /api/v1/auth/me` returns the current profile and CSRF token. Cookie-authenticated mutations require that token in `X-CSRF-Token` plus the exact configured `Origin`. Organization path IDs are untrusted selectors and must pass a current membership check. See the [role matrix and API contracts](docs/api/identity.md).
 
+## Database and data lifecycle
+
+Stage 03 adds the PostgreSQL schema for workflows/immutable versions, run/node/attempt state, connections/triggers, approvals, AI usage, evaluations and transactional outbox. These are storage contracts, not working execution/integration APIs. The existing audit stream is reused. See [schema](docs/architecture/persistence.md), [retention API](docs/api/data-lifecycle.md) and [migration/operator guidance](docs/operations/data-lifecycle.md).
+
+Retention is disabled until an owner explicitly configures it. Legal holds and unfinished work are preserved. Cleanup is a dry-run-by-default privileged operator CLI; no destructive HTTP endpoint exists. External artifact references block cleanup until a real storage adapter can handle their bytes.
+
 ## Verification
 
 `make lint typecheck test` runs both language suites. `make contracts` exports OpenAPI and generates TypeScript declarations; CI rejects drift. `make build` builds Next.js. After `make up`, run `set -a; . ./.env; set +a` in the same terminal, then run `make integration` against a **disposable** database. Integration tests use isolated PostgreSQL schemas for migration rollback, the full role matrix and cross-tenant checks; they also ping the named live worker. They skip unless explicitly enabled. CI boots the full stack and runs them.
@@ -61,3 +67,5 @@ Follow [Stage 02 configuration](docs/operations/identity.md) to register a real 
 See [operations](docs/operations/local-development.md), [health/API contract](docs/api/README.md), [architecture](docs/architecture/README.md), [security](docs/security/stage01.md) and [delivery evidence](docs/operations/stage01-delivery.md).
 
 Stage 02 acceptance evidence and full change inventory: [delivery report](docs/operations/stage02-delivery.md).
+
+Stage 03 acceptance evidence and complete change inventory: [delivery report](docs/operations/stage03-delivery.md).

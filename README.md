@@ -81,4 +81,4 @@ Stage 05 adds typed node execution, deterministic built-ins and tenant-scoped HT
 
 Stage 06 adds [workflow lifecycle APIs](docs/api/workflows.md) for revision-safe drafts, immutable releases, rollback, version diff, and portable import/export.
 
-Stage 07 adds [durable run APIs](docs/api/workflow-runs.md), [execution semantics](docs/architecture/workflow-orchestration.md), and an [orchestrator runbook](docs/operations/workflow-orchestration.md).
+Stage 07 adds [durable run APIs](docs/api/workflow-runs.md), [execution semantics](docs/architecture/workflow-orchestration.md), an [orchestrator runbook](docs/operations/workflow-orchestration.md), and a [delivery report](docs/operations/stage07-delivery.md).

@@ -351,3 +351,36 @@ def test_rollback_revalidates_current_egress_policy(pg_identity):
     assert denied.json()["validation"]["errors"][0]["code"] == "unauthorized_node"
     assert len(h.client.get(path + "/versions").json()["items"]) == 1
     assert h.client.get(path).json() == before
+
+
+def test_editor_context_and_optional_layout_round_trip(pg_identity):
+    h = pg_identity
+    payload = entry()
+    payload["nodes"][0]["position"] = {"x": 123, "y": -22}
+    stored = create(h, payload)
+    assert stored["draft"]["nodes"][0]["position"] == {"x": 123, "y": -22}
+    path = f"{base(h.org)}/{stored['id']}"
+    release = publish(h, path, stored["draft_revision"])
+    assert release.status_code == 201
+    assert release.json()["graph"]["nodes"][0]["position"] == {"x": 123, "y": -22}
+    old = create(h)
+    assert "position" not in old["draft"]["nodes"][0]
+
+    bad = entry()
+    bad["nodes"][0]["position"] = {"x": True, "y": 0}
+    assert h.client.post(base(h.org), json=bad, headers=headers(h)).status_code == 422
+    bad["nodes"][0]["position"] = {"x": 100001, "y": 0}
+    assert h.client.post(base(h.org), json=bad, headers=headers(h)).status_code == 422
+
+    h.role("viewer")
+    response = h.client.get(base(h.org) + "/editor-context")
+    assert response.status_code == 200
+    assert response.json()["role"] == "viewer"
+    assert any(m["type"] == "manual.trigger" for m in response.json()["nodes"])
+    assert h.client.get(base(h.foreign_org) + "/editor-context").status_code == 404
+    assert (
+        h.client.patch(
+            path, json={"expected_revision": 2, "draft": payload}, headers=h.headers
+        ).status_code
+        == 403
+    )

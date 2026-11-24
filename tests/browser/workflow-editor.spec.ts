@@ -1,0 +1,136 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+
+const origin = "http://127.0.0.1:3011";
+type Credentials = { organization: string; owner: string; viewer: string };
+
+function fixture(): Credentials {
+  return JSON.parse(readFileSync(process.env.AGENTFORGE_BROWSER_SEED_FILE!, "utf8"));
+}
+
+async function signIn(page: Page, role: "owner" | "viewer" = "owner") {
+  const seed = fixture();
+  await page.context().addCookies([{
+    name: "__Host-agentforge_session", value: seed[role], secure: true, httpOnly: true,
+    domain: "127.0.0.1", path: "/", sameSite: "Lax",
+  }]);
+  await page.goto(`/workflows?org=${seed.organization}`);
+  await expect(page.getByRole("heading", { name: "Workflows", exact: true })).toBeVisible();
+}
+
+async function create(page: Page, name: string) {
+  await signIn(page);
+  await page.getByRole("button", { name: "New workflow" }).click();
+  await page.getByLabel("Workflow name").fill(name);
+  await page.getByRole("button", { name: "Create workflow" }).click();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Workflow canvas" })).toBeVisible();
+}
+
+test("creates, validates, persists, publishes and overlays a real run", async ({ page }) => {
+  await create(page, "Dispatch review");
+  const start = page.getByRole("group", { name: "Manual trigger, start", exact: true });
+  const bounds = await start.boundingBox();
+  expect(bounds).not.toBeNull();
+  const x = bounds!.x + 25, y = bounds!.y + 15;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y + 60, { steps: 8 });
+  await page.mouse.up();
+  const draftPath = `/api/v1/organizations/${fixture().organization}/workflows/${new URL(page.url()).pathname.split("/")[2]}`;
+  await expect.poll(async () => (await (await page.request.get(draftPath)).json()).draft.nodes[0].position.x)
+    .not.toBe(100);
+  await page.getByRole("button", { name: "Add Delay", exact: true }).click();
+  await page.getByLabel("Seconds", { exact: true }).fill("2");
+  await page.getByRole("button", { name: "Validate", exact: true }).click();
+  await expect(page.getByRole("alert").getByText("Required input is unconnected")).toBeVisible();
+  await page.getByLabel("Source node").selectOption("start");
+  await page.getByLabel("Output port").selectOption("event");
+  await page.getByLabel("Input port").selectOption("input");
+  await page.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(page.getByText("2 nodes · 1 connection")).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).focus();
+  await page.keyboard.press("Control+z");
+  await expect(page.getByText("2 nodes · 0 connections")).toBeVisible();
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(page.getByText("2 nodes · 1 connection")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("2 nodes · 1 connection")).toBeVisible();
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await page.getByRole("button", { name: "Publish version", exact: true }).click();
+  await expect(page.getByText("Published version 1.")).toBeVisible();
+  await page.getByRole("link", { name: "Versions", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Version 1", exact: true })).toBeVisible();
+  await expect(page.getByText("Read-only published graph")).toBeVisible();
+  await page.getByRole("button", { name: "Run version" }).click();
+  await expect(page.getByRole("status").getByText("Run running")).toBeVisible();
+  await expect(page.locator("[data-run-status='QUEUED']")).toBeVisible();
+});
+
+test("preserves local changes on conflicting and unavailable autosaves", async ({ page }) => {
+  await create(page, "Conflict test");
+  const path = `/api/v1/organizations/${fixture().organization}/workflows/${new URL(page.url()).pathname.split("/")[2]}`;
+  const identity = await (await page.request.get("/api/v1/auth/me")).json();
+  const status = await (await page.request.get(path)).json();
+  const response = await page.request.patch(path, {
+    headers: { Origin: origin, "X-CSRF-Token": identity.csrf_token },
+    data: { expected_revision: status.draft_revision, draft: { ...status.draft, name: "Other editor's draft" } },
+  });
+  expect(response.status()).toBe(200);
+  await page.getByRole("button", { name: "Workflow", exact: true }).click();
+  await page.getByLabel("Workflow name").fill("My unsaved edits");
+  await expect(page.getByText("Draft conflict", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Workflow name")).toHaveValue("My unsaved edits");
+  await page.getByRole("button", { name: "Review server draft" }).click();
+  await expect(page.getByText(/Server revision .*Other editor/)).toBeVisible();
+  await page.getByRole("button", { name: "Use server draft" }).click();
+  await expect(page.getByLabel("Workflow name")).toHaveValue("Other editor's draft");
+
+  await page.route(`**${path}`, async (route) => {
+    if (route.request().method() === "PATCH") await route.fulfill({ status: 503, json: {} });
+    else await route.continue();
+  });
+  await page.getByLabel("Workflow name").fill("Retained on failure");
+  await expect(page.getByRole("alert").filter({
+    hasText: "AgentForge could not complete the request.",
+  })).toBeVisible();
+  await expect(page.getByLabel("Workflow name")).toHaveValue("Retained on failure");
+  await page.unroute(`**${path}`);
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+});
+
+test("viewer and server permissions agree and editor passes accessibility checks", async ({ page, browser }) => {
+  await create(page, "Access review");
+  const desktop = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  expect(desktop.violations.map(({ id, nodes }) => [id, nodes.map((node) => node.target)])).toEqual([]);
+  if (process.env.AGENTFORGE_DESKTOP_CAPTURE) await page.screenshot({ path: process.env.AGENTFORGE_DESKTOP_CAPTURE });
+  await page.setViewportSize({ width: 390, height: 850 });
+  await page.getByRole("button", { name: "palette", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Add Delay" })).toBeVisible();
+  await page.getByRole("button", { name: "canvas", exact: true }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await expect.poll(async () => {
+    const node = await page.getByRole("group", { name: "Manual trigger, start", exact: true }).boundingBox();
+    return Boolean(node && node.x >= 0 && node.x + node.width <= 390);
+  }).toBe(true);
+  const mobile = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  expect(mobile.violations.map(({ id, nodes }) => [id, nodes.map((node) => node.target)])).toEqual([]);
+  if (process.env.AGENTFORGE_MOBILE_CAPTURE) await page.screenshot({ path: process.env.AGENTFORGE_MOBILE_CAPTURE });
+  const context = await browser.newContext();
+  try {
+    const viewer = await context.newPage();
+    await signIn(viewer, "viewer");
+    await viewer.getByRole("link", { name: /Access review/ }).click();
+    await expect(viewer.getByText("Read only", { exact: true })).toBeVisible();
+    await expect(viewer.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
+    await expect(viewer.getByRole("button", { name: "Add Delay" })).toBeDisabled();
+    const identity = await (await viewer.request.get("/api/v1/auth/me")).json();
+    const path = `/api/v1/organizations/${fixture().organization}/workflows/${new URL(viewer.url()).pathname.split("/")[2]}`;
+    const result = await viewer.request.patch(path, { headers: { Origin: origin, "X-CSRF-Token": identity.csrf_token },
+      data: { expected_revision: 1, draft: { schema_version: 1, name: "Unauthorized", nodes: [], edges: [] } } });
+    expect(result.status()).toBe(403);
+  } finally { await context.close(); }
+});

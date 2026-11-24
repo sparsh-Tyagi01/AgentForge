@@ -30,3 +30,7 @@ Diff reports up to 256 add, remove or replace operations by JSON Pointer without
 Portable envelopes use `format_version: 1`, `draft` and an optional `stripped_count`. An exported envelope can be imported directly. Import independently strips sensitive values and creates a new UUID. Credential fields, recognizable credential literals, secret/artifact locators, connection IDs and HTTP node destinations are removed. The stripper also removes URL literals containing credentials, query strings or fragments. A removed string value becomes JSON null where preserving an array or field structure is useful. Deployment bindings must be supplied again before publishing. Pattern-based stripping cannot identify arbitrary secrets hidden in ordinary text. Export is available to organization members, so keep secrets out of workflow data.
 
 The API bounds request bodies to 256 KiB and pages to 100 entries. Earlier compiler, node catalog, identity and health routes are unchanged. The schema is published in the existing OpenAPI and generated TypeScript client.
+
+## Stage 11 editor
+
+`GET /editor-context` returns the caller's current role and the static node manifests used for canvas rendering. It grants no workflow mutation capability. Node documents can include an optional `position` object containing integer `x` and `y` coordinates in the range −100000 to 100000. Draft autosaves and immutable releases persist the position alongside existing graph fields.

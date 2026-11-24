@@ -9,9 +9,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@agentforge/api-client": "0.1.0",
+    "@tanstack/react-query": "5.108.1",
+    "@xyflow/react": "12.12.1",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@agentforge/api-client": "0.1.0"
+    "zustand": "5.1.0"
   }
 }

@@ -15,3 +15,6 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 *.log
+
+playwright-report/
+test-results/

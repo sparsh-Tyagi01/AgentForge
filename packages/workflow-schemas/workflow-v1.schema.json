@@ -34,6 +34,29 @@
       "type": "object"
     },
     "JsonValue": {},
+    "NodePosition": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "maximum": 100000,
+          "minimum": -100000,
+          "title": "X",
+          "type": "integer"
+        },
+        "y": {
+          "maximum": 100000,
+          "minimum": -100000,
+          "title": "Y",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "NodePosition",
+      "type": "object"
+    },
     "NodeV1": {
       "additionalProperties": false,
       "properties": {
@@ -48,6 +71,17 @@
           "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
           "title": "Id",
           "type": "string"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NodePosition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "type": {
           "pattern": "^[a-z][a-z0-9_.]{0,95}$",

@@ -1,6 +1,6 @@
 # AgentForge
 
-Production-oriented multi-tenant AI workflow automation. Stages 01–10 cover infrastructure, tenant identity and storage, workflow compilation, the node SDK, immutable workflow releases durable workflow execution, managed triggers and execution debugging.
+Production-oriented multi-tenant AI workflow automation. Stages 01–11 cover infrastructure, tenant identity and storage, workflow compilation, the node SDK, immutable workflow releases durable workflow execution, managed triggers, execution debugging and the workflow editor.
 
 ## Local environment
 
@@ -93,3 +93,5 @@ Stage 08 adds renewable worker leases, dead letters and explicit replay. See the
 Stage 09 adds [managed trigger APIs](docs/api/triggers.md), [durable acceptance semantics](docs/architecture/trigger-subsystem.md), a [trigger runbook](docs/operations/triggers.md), and a [delivery report](docs/operations/stage09-delivery.md).
 
 Stage 10 adds [execution debugger APIs](docs/api/execution-debugger.md), [ordered event storage](docs/architecture/execution-debugger.md), [SSE operations](docs/operations/execution-debugger.md), and a [delivery report](docs/operations/stage10-delivery.md).
+
+Stage 11 adds a browser workflow editor at /workflows. See the [editor runbook](docs/operations/workflow-editor.md).

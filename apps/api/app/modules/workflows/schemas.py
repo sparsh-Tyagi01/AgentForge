@@ -24,11 +24,17 @@ class SettingsV1(Contract):
     max_parallel_nodes: int = Field(default=8, ge=1, le=32)
 
 
+class NodePosition(Contract):
+    x: int = Field(ge=-100000, le=100000)
+    y: int = Field(ge=-100000, le=100000)
+
+
 class NodeV1(Contract):
     id: Identifier
     type: NodeType
     version: Version
     config: dict[str, JsonValue]
+    position: NodePosition | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class EdgeV1(Contract):

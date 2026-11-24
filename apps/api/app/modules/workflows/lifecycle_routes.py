@@ -12,7 +12,7 @@ from fastapi.routing import APIRoute
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from app.core.contracts import ErrorResponse
+from app.core.contracts import Contract, ErrorResponse
 from app.modules.identity.routes import IdempotencyKey, audit
 from app.modules.identity.schemas import Role
 from app.modules.lifecycle.service import tenant_context
@@ -45,6 +45,7 @@ from app.modules.workflows.lifecycle_service import (
     workflow_detail,
     workflow_summary,
 )
+from app.modules.workflows.registry import MANIFESTS, NodeDescription, describe
 from app.modules.workflows.routes import CompilerRequest, compile_for_actor
 from app.modules.workflows.schemas import MAX_BODY_BYTES, CompilationResult, Issue, WorkflowV1
 from app.security.identity import DB, Human, Principal, auth_settings, authorize, csrf, now
@@ -110,6 +111,20 @@ def release_access(organization_id: UUID, actor: Human, db: DB) -> Access:
 Reader = Annotated[Access, Depends(read_access)]
 Editor = Annotated[Access, Depends(edit_access)]
 Publisher = Annotated[Access, Depends(release_access)]
+
+
+class WorkflowEditorContext(Contract):
+    role: Role
+    nodes: tuple[NodeDescription, ...]
+
+
+@router.get(
+    "/editor-context", response_model=WorkflowEditorContext, operation_id="getWorkflowEditorContext"
+)
+def editor_context(access: Reader) -> WorkflowEditorContext:
+    return WorkflowEditorContext(
+        role=access.role, nodes=tuple(describe(item) for item in MANIFESTS)
+    )
 
 
 def load_workflow(db: DB, access: Access, workflow_id: UUID, *, lock: bool = False) -> Workflow:

@@ -83,4 +83,4 @@ Stage 06 adds [workflow lifecycle APIs](docs/api/workflows.md) for revision-safe
 
 Stage 07 adds [durable run APIs](docs/api/workflow-runs.md), [execution semantics](docs/architecture/workflow-orchestration.md), an [orchestrator runbook](docs/operations/workflow-orchestration.md), and a [delivery report](docs/operations/stage07-delivery.md).
 
-Stage 08 adds renewable worker leases, dead letters and explicit replay. See the [worker recovery runbook](docs/operations/worker-recovery.md).
+Stage 08 adds renewable worker leases, dead letters and explicit replay. See the [worker recovery runbook](docs/operations/worker-recovery.md) and [delivery report](docs/operations/stage08-delivery.md).

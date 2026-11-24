@@ -13,6 +13,7 @@ from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.core.database import postgres_connect_args
 from app.modules.identity.models import Membership, Organization, ServiceAccount, User, UserSession
 from app.modules.identity.schemas import Role
 
@@ -58,10 +59,12 @@ def database(request: Request) -> Iterator[Session]:
             settings.database_url.get_secret_value(),
             pool_pre_ping=True,
             pool_timeout=3,
-            connect_args={
-                "connect_timeout": 3,
-                "options": "-c statement_timeout=5000 -c lock_timeout=3000",
-            },
+            connect_args=postgres_connect_args(
+                settings.database_url.get_secret_value(),
+                connect_timeout=3,
+                statement_timeout=5,
+                lock_timeout=3,
+            ),
         )
         # Initialized during lifespan in production; this branch supports test-injected probes.
         request.app.state.identity_engine = engine

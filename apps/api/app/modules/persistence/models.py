@@ -1,0 +1,584 @@
+"""Stage 03 persistence contracts. These tables do not execute workflows or tools."""
+
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+from pydantic import JsonValue
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    UniqueConstraint,
+    Uuid,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.schema import SchemaItem
+
+from app.core.database import Base
+from app.modules.identity.models import (
+    IdentityAudit as AuditLog,
+)  # One audit stream, not a duplicate.
+
+JsonObject = dict[str, JsonValue]
+JSON_TYPE = JSON().with_variant(JSONB, "postgresql")
+
+
+def tenant_args(table: str, *constraints: SchemaItem) -> tuple[SchemaItem, ...]:
+    return (
+        UniqueConstraint("organization_id", "id", name=f"uq_{table}_tenant_id"),
+        Index(f"ix_{table}_tenant_created", "organization_id", "created_at"),
+        *constraints,
+    )
+
+
+def tenant_fk(
+    parent: str, column: str, *, delete: str = "RESTRICT", name: str | None = None
+) -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["organization_id", column],
+        [f"{parent}.organization_id", f"{parent}.id"],
+        ondelete=delete,
+        name=name,
+    )
+
+
+def json_object(column: str, *, limit: int = 65536, credentials: bool = True) -> CheckConstraint:
+    expression = f"jsonb_typeof({column}) = 'object' AND octet_length({column}::text) <= {limit}"
+    if credentials:
+        expression += f" AND NOT agentforge_json_has_credentials({column})"
+    return CheckConstraint(expression, name=f"ck_{column}_safe_object").ddl_if(dialect="postgresql")
+
+
+class TenantEntity:
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Workflow(TenantEntity, Base):
+    __tablename__ = "workflows"
+    __table_args__ = tenant_args(
+        "workflows",
+        json_object("draft_jsonb", limit=1048576),
+        CheckConstraint("draft_revision >= 1", name="ck_workflow_revision"),
+        CheckConstraint("length(trim(name)) BETWEEN 1 AND 120", name="ck_workflow_name"),
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    draft_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    draft_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkflowVersion(TenantEntity, Base):
+    __tablename__ = "workflow_versions"
+    __table_args__ = tenant_args(
+        "workflow_versions",
+        tenant_fk("workflows", "workflow_id"),
+        UniqueConstraint(
+            "organization_id", "workflow_id", "version_number", name="uq_workflow_version_number"
+        ),
+        UniqueConstraint("organization_id", "workflow_id", "id", name="uq_version_workflow_id"),
+        CheckConstraint(
+            "version_number >= 1 AND schema_version = 1", name="ck_workflow_schema_version"
+        ),
+        json_object("graph_jsonb", limit=1048576),
+        CheckConstraint(
+            "graph_jsonb->'schema_version' = '1'::jsonb AND "
+            "jsonb_typeof(graph_jsonb->'nodes') = 'array' AND "
+            "jsonb_typeof(graph_jsonb->'edges') = 'array' AND "
+            "graph_jsonb ?& ARRAY['schema_version','nodes','edges']",
+            name="ck_workflow_graph_envelope",
+        ).ddl_if(dialect="postgresql"),
+    )
+    workflow_id: Mapped[UUID] = mapped_column(Uuid)
+    version_number: Mapped[int] = mapped_column(Integer)
+    schema_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    graph_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE)
+    graph_hash: Mapped[str] = mapped_column(String(64), server_default="")
+    published_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class Connection(TenantEntity, Base):
+    __tablename__ = "connections"
+    __table_args__ = tenant_args(
+        "connections",
+        json_object("provider_metadata"),
+        CheckConstraint(
+            "status IN ('PENDING','ACTIVE','EXPIRED','REVOKED')", name="ck_connection_status"
+        ),
+        CheckConstraint(
+            "credential_ref IS NULL OR credential_ref ~ "
+            "'^(arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:|secret://)[A-Za-z0-9_./+=:@-]+$'",
+            name="ck_connection_secret_reference",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "jsonb_typeof(granted_scopes) = 'array' AND jsonb_array_length(granted_scopes) <= 100",
+            name="ck_connection_scopes",
+        ).ddl_if(dialect="postgresql"),
+    )
+    provider: Mapped[str] = mapped_column(String(64))
+    credential_ref: Mapped[str | None] = mapped_column(String(2048))
+    granted_scopes: Mapped[list[str]] = mapped_column(JSON_TYPE, default=list)
+    provider_metadata: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="PENDING", server_default="PENDING")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Trigger(TenantEntity, Base):
+    __tablename__ = "triggers"
+    __table_args__ = tenant_args(
+        "triggers",
+        tenant_fk("workflows", "workflow_id"),
+        tenant_fk("connections", "connection_id"),
+        UniqueConstraint("organization_id", "workflow_id", "id", name="uq_trigger_workflow"),
+        json_object("config_jsonb"),
+        json_object("cursor_jsonb"),
+        CheckConstraint("dst_policy IN ('SKIP','FIRST','SECOND','BOTH')", name="ck_trigger_dst"),
+        CheckConstraint(
+            "misfire_policy IN ('SKIP','CATCH_UP') AND max_catch_up BETWEEN 1 AND 100",
+            name="ck_trigger_catch_up",
+        ),
+        CheckConstraint(
+            "(cron_expression IS NULL) = (time_zone IS NULL)", name="ck_trigger_cron_pair"
+        ),
+        Index(
+            "ix_trigger_due",
+            "next_fire_at",
+            postgresql_where=text("enabled AND next_fire_at IS NOT NULL"),
+        ),
+    )
+    workflow_id: Mapped[UUID] = mapped_column(Uuid)
+    connection_id: Mapped[UUID | None] = mapped_column(Uuid)
+    type: Mapped[str] = mapped_column(String(64))
+    config_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    cron_expression: Mapped[str | None] = mapped_column(String(200))
+    time_zone: Mapped[str | None] = mapped_column(String(100))
+    dst_policy: Mapped[str] = mapped_column(String(16), default="SKIP", server_default="SKIP")
+    misfire_policy: Mapped[str] = mapped_column(String(16), default="SKIP", server_default="SKIP")
+    max_catch_up: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    next_fire_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cursor_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+
+
+class WorkflowRun(TenantEntity, Base):
+    __tablename__ = "workflow_runs"
+    __table_args__ = tenant_args(
+        "workflow_runs",
+        ForeignKeyConstraint(
+            ["organization_id", "workflow_id", "workflow_version_id"],
+            [
+                "workflow_versions.organization_id",
+                "workflow_versions.workflow_id",
+                "workflow_versions.id",
+            ],
+            name="fk_run_pinned_version",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "workflow_id", "trigger_id"],
+            ["triggers.organization_id", "triggers.workflow_id", "triggers.id"],
+            name="fk_run_trigger_workflow",
+        ),
+        CheckConstraint(
+            "status IN ('PENDING','RUNNING','WAITING','COMPLETED','FAILED','CANCELLED',"
+            "'TIMED_OUT')",
+            name="ck_run_status",
+        ),
+        CheckConstraint(
+            "(status IN ('COMPLETED','FAILED','CANCELLED','TIMED_OUT')) = (ended_at IS NOT NULL)",
+            name="ck_run_terminal_time",
+        ),
+        CheckConstraint(
+            "ended_at IS NULL OR started_at IS NULL OR ended_at >= started_at",
+            name="ck_run_time_order",
+        ),
+        json_object("inputs_jsonb"),
+        Index("ix_run_tenant_status", "organization_id", "status"),
+    )
+    workflow_id: Mapped[UUID] = mapped_column(Uuid)
+    workflow_version_id: Mapped[UUID] = mapped_column(Uuid)
+    trigger_id: Mapped[UUID | None] = mapped_column(Uuid)
+    status: Mapped[str] = mapped_column(String(16), default="PENDING", server_default="PENDING")
+    inputs_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+    output_ref: Mapped[str | None] = mapped_column(String(2048))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class NodeRun(TenantEntity, Base):
+    __tablename__ = "node_runs"
+    __table_args__ = tenant_args(
+        "node_runs",
+        tenant_fk("workflow_runs", "run_id", delete="CASCADE"),
+        UniqueConstraint("organization_id", "run_id", "node_id", name="uq_node_run_identity"),
+        UniqueConstraint("organization_id", "run_id", "id", name="uq_node_run_parent"),
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "id", "current_attempt_id"],
+            [
+                "node_attempts.organization_id",
+                "node_attempts.run_id",
+                "node_attempts.node_run_id",
+                "node_attempts.id",
+            ],
+            name="fk_node_current_attempt",
+            use_alter=True,
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        CheckConstraint(
+            "status IN ('PENDING','READY','QUEUED','RUNNING','WAITING','WAITING_APPROVAL',"
+            "'COMPLETED','FAILED','SKIPPED','CANCELLED')",
+            name="ck_node_status",
+        ),
+        json_object("outputs_jsonb"),
+        Index("ix_node_run_status", "organization_id", "run_id", "status"),
+    )
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    node_id: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(24), default="PENDING", server_default="PENDING")
+    current_attempt_id: Mapped[UUID | None] = mapped_column(Uuid)
+    outputs_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+    output_ref: Mapped[str | None] = mapped_column(String(2048))
+
+
+class NodeAttempt(TenantEntity, Base):
+    __tablename__ = "node_attempts"
+    __table_args__ = tenant_args(
+        "node_attempts",
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "node_run_id"],
+            ["node_runs.organization_id", "node_runs.run_id", "node_runs.id"],
+            ondelete="CASCADE",
+            name="fk_attempt_node_parent",
+        ),
+        UniqueConstraint(
+            "organization_id", "run_id", "node_run_id", "id", name="uq_attempt_parent"
+        ),
+        UniqueConstraint("organization_id", "node_run_id", "attempt_no", name="uq_attempt_number"),
+        UniqueConstraint(
+            "organization_id", "node_run_id", "fencing_token", name="uq_attempt_fence"
+        ),
+        CheckConstraint(
+            "attempt_no BETWEEN 1 AND 100 AND fencing_token >= 1", name="ck_attempt_bounds"
+        ),
+        CheckConstraint(
+            "status IN ('RUNNING','COMPLETED','FAILED','CANCELLED','TIMED_OUT','UNKNOWN')",
+            name="ck_attempt_status",
+        ),
+        CheckConstraint(
+            "(status = 'RUNNING') = (ended_at IS NULL)", name="ck_attempt_terminal_time"
+        ),
+        Index("ix_attempt_expired_lease", "status", "lease_expires_at"),
+        Index(
+            "uq_node_active_attempt",
+            "organization_id",
+            "node_run_id",
+            unique=True,
+            postgresql_where=text("status = 'RUNNING'"),
+        ),
+    )
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    node_run_id: Mapped[UUID] = mapped_column(Uuid)
+    attempt_no: Mapped[int] = mapped_column(Integer)
+    fencing_token: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(16), default="RUNNING", server_default="RUNNING")
+    lease_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+
+
+class PolicyVersion(TenantEntity, Base):
+    __tablename__ = "policy_versions"
+    __table_args__ = tenant_args(
+        "policy_versions",
+        UniqueConstraint("organization_id", "name", "version_number", name="uq_policy_version"),
+        CheckConstraint("version_number >= 1", name="ck_policy_version"),
+        json_object("policy_jsonb"),
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    version_number: Mapped[int] = mapped_column(Integer)
+    policy_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE)
+
+
+class Approval(TenantEntity, Base):
+    __tablename__ = "approvals"
+    __table_args__ = tenant_args(
+        "approvals",
+        tenant_fk("workflow_runs", "run_id", delete="CASCADE"),
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "node_run_id"],
+            ["node_runs.organization_id", "node_runs.run_id", "node_runs.id"],
+            ondelete="CASCADE",
+            name="fk_approval_node_parent",
+        ),
+        tenant_fk("connections", "connection_id"),
+        tenant_fk("policy_versions", "policy_version_id"),
+        json_object("arguments_jsonb"),
+        json_object("target_jsonb"),
+        CheckConstraint(
+            "status IN ('REQUESTED','APPROVED','REJECTED','EXPIRED','REVOKED','CONSUMED')",
+            name="ck_approval_status",
+        ),
+        CheckConstraint(
+            "(status = 'CONSUMED') = (consumed_at IS NOT NULL)", name="ck_approval_consumed_time"
+        ),
+        CheckConstraint(
+            "status NOT IN ('APPROVED','CONSUMED') OR approver_id IS NOT NULL",
+            name="ck_approval_approver",
+        ),
+        CheckConstraint("expires_at > created_at", name="ck_approval_expiry"),
+        Index("ix_approval_tenant_pending", "organization_id", "status", "expires_at"),
+    )
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    node_run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    connection_id: Mapped[UUID | None] = mapped_column(Uuid)
+    policy_version_id: Mapped[UUID] = mapped_column(Uuid)
+    tool: Mapped[str] = mapped_column(String(128))
+    target_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+    arguments_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+    action_hash: Mapped[str] = mapped_column(String(64), server_default="")
+    approver_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    status: Mapped[str] = mapped_column(String(16), default="REQUESTED", server_default="REQUESTED")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EvaluationSuite(TenantEntity, Base):
+    __tablename__ = "evaluation_suites"
+    __table_args__ = tenant_args(
+        "evaluation_suites",
+        UniqueConstraint("organization_id", "name", "dataset_version", name="uq_eval_dataset"),
+        json_object("configuration"),
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    dataset_version: Mapped[str] = mapped_column(String(64))
+    frozen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    configuration: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+
+
+class EvaluationCase(TenantEntity, Base):
+    __tablename__ = "evaluation_cases"
+    __table_args__ = tenant_args(
+        "evaluation_cases",
+        tenant_fk("evaluation_suites", "suite_id"),
+        UniqueConstraint("organization_id", "suite_id", "case_key", name="uq_eval_case_key"),
+        UniqueConstraint("organization_id", "suite_id", "id", name="uq_eval_case_parent"),
+        json_object("inputs_jsonb"),
+        json_object("expectations_jsonb"),
+    )
+    suite_id: Mapped[UUID] = mapped_column(Uuid)
+    case_key: Mapped[str] = mapped_column(String(128))
+    inputs_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+    expectations_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+
+
+class EvaluationRun(TenantEntity, Base):
+    __tablename__ = "evaluation_runs"
+    __table_args__ = tenant_args(
+        "evaluation_runs",
+        tenant_fk("evaluation_suites", "suite_id"),
+        UniqueConstraint("organization_id", "suite_id", "id", name="uq_eval_run_parent"),
+        CheckConstraint(
+            "status IN ('PENDING','RUNNING','COMPLETED','FAILED','CANCELLED')",
+            name="ck_eval_run_status",
+        ),
+        CheckConstraint(
+            "(status IN ('COMPLETED','FAILED','CANCELLED')) = (ended_at IS NOT NULL)",
+            name="ck_eval_terminal_time",
+        ),
+        json_object("version_snapshot"),
+    )
+    suite_id: Mapped[UUID] = mapped_column(Uuid)
+    status: Mapped[str] = mapped_column(String(16), default="PENDING", server_default="PENDING")
+    version_snapshot: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class EvaluationResult(TenantEntity, Base):
+    __tablename__ = "evaluation_results"
+    __table_args__ = tenant_args(
+        "evaluation_results",
+        ForeignKeyConstraint(
+            ["organization_id", "suite_id", "evaluation_run_id"],
+            ["evaluation_runs.organization_id", "evaluation_runs.suite_id", "evaluation_runs.id"],
+            ondelete="CASCADE",
+            name="fk_result_eval_run",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "suite_id", "case_id"],
+            [
+                "evaluation_cases.organization_id",
+                "evaluation_cases.suite_id",
+                "evaluation_cases.id",
+            ],
+            name="fk_result_eval_case",
+        ),
+        UniqueConstraint(
+            "organization_id", "evaluation_run_id", "case_id", name="uq_eval_result_case"
+        ),
+        CheckConstraint(
+            "status IN ('PASSED','FAILED','ERROR','SKIPPED') AND "
+            "(score IS NULL OR score BETWEEN 0 AND 1)",
+            name="ck_eval_result_score",
+        ),
+        json_object("metrics_jsonb"),
+    )
+    suite_id: Mapped[UUID] = mapped_column(Uuid)
+    evaluation_run_id: Mapped[UUID] = mapped_column(Uuid)
+    case_id: Mapped[UUID] = mapped_column(Uuid)
+    status: Mapped[str] = mapped_column(String(16))
+    score: Mapped[Decimal | None] = mapped_column(Numeric(10, 6))
+    metrics_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
+
+
+class UsageEvent(TenantEntity, Base):
+    __tablename__ = "usage_events"
+    __table_args__ = tenant_args(
+        "usage_events",
+        tenant_fk("workflow_runs", "run_id"),
+        tenant_fk("evaluation_runs", "evaluation_run_id"),
+        json_object("price_snapshot"),
+        CheckConstraint("cost <> 'NaN'::numeric", name="ck_usage_finite").ddl_if(
+            dialect="postgresql"
+        ),
+        CheckConstraint(
+            "input_tokens >= 0 AND output_tokens >= 0 AND "
+            "cached_tokens BETWEEN 0 AND input_tokens AND cost >= 0",
+            name="ck_usage_nonnegative",
+        ),
+        CheckConstraint(
+            "num_nonnulls(source_run_id,source_evaluation_run_id) = 1", name="ck_usage_source"
+        ).ddl_if(dialect="postgresql"),
+        UniqueConstraint("organization_id", "call_key", name="uq_usage_call_key"),
+    )
+    run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    evaluation_run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    source_run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    source_evaluation_run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    call_key: Mapped[str] = mapped_column(String(128))
+    model: Mapped[str] = mapped_column(String(200))
+    input_tokens: Mapped[int] = mapped_column(BigInteger)
+    output_tokens: Mapped[int] = mapped_column(BigInteger)
+    cached_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    price_snapshot: Mapped[JsonObject] = mapped_column(JSON_TYPE)
+    cost: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    currency: Mapped[str] = mapped_column(String(3), default="USD", server_default="USD")
+
+
+class OutboxEvent(TenantEntity, Base):
+    __tablename__ = "outbox_events"
+    __table_args__ = tenant_args(
+        "outbox_events",
+        tenant_fk("workflow_runs", "run_id"),
+        tenant_fk("workflows", "workflow_id"),
+        tenant_fk("evaluation_runs", "evaluation_run_id"),
+        UniqueConstraint("organization_id", "event_key", name="uq_outbox_event_key"),
+        CheckConstraint(
+            "schema_version = 1 AND attempts BETWEEN 0 AND 20", name="ck_outbox_bounds"
+        ),
+        CheckConstraint(
+            "num_nonnulls(run_id,workflow_id,evaluation_run_id) = 1 OR "
+            "(published_at IS NOT NULL AND num_nonnulls(run_id,workflow_id,evaluation_run_id) = 0)",
+            name="ck_outbox_parent",
+        ).ddl_if(dialect="postgresql"),
+        json_object("payload"),
+        Index(
+            "ix_outbox_unpublished",
+            "available_at",
+            "id",
+            postgresql_where=text("published_at IS NULL"),
+        ),
+    )
+    run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    workflow_id: Mapped[UUID | None] = mapped_column(Uuid)
+    evaluation_run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    event_key: Mapped[str] = mapped_column(String(128))
+    event_type: Mapped[str] = mapped_column(String(128))
+    schema_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    payload: Mapped[JsonObject] = mapped_column(JSON_TYPE)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_code: Mapped[str | None] = mapped_column(String(64))
+
+
+class IdempotencyRecord(TenantEntity, Base):
+    __tablename__ = "idempotency_records"
+    __table_args__ = tenant_args(
+        "idempotency_records",
+        tenant_fk("workflow_runs", "run_id"),
+        UniqueConstraint("organization_id", "operation", "key", name="uq_idempotency_scope"),
+        CheckConstraint("request_hash ~ '^[a-f0-9]{64}$'", name="ck_idempotency_hash").ddl_if(
+            dialect="postgresql"
+        ),
+        Index("ix_idempotency_expiry", "organization_id", "expires_at"),
+    )
+    operation: Mapped[str] = mapped_column(String(128))
+    key: Mapped[str] = mapped_column(String(128))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    run_id: Mapped[UUID | None] = mapped_column(Uuid)
+    outcome_ref: Mapped[UUID | None] = mapped_column(Uuid)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RetentionPolicy(Base):
+    __tablename__ = "organization_retention_policies"
+    __table_args__ = (
+        CheckConstraint(
+            "version >= 1 AND run_days BETWEEN 1 AND 3650 AND "
+            "evaluation_days BETWEEN 1 AND 3650 AND usage_days BETWEEN 1 AND 3650 AND "
+            "audit_days BETWEEN 30 AND 3650 AND outbox_days BETWEEN 1 AND 365",
+            name="ck_retention_bounds",
+        ),
+    )
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    legal_hold: Mapped[bool] = mapped_column(Boolean, default=False)
+    run_days: Mapped[int] = mapped_column(Integer, default=30)
+    evaluation_days: Mapped[int] = mapped_column(Integer, default=90)
+    usage_days: Mapped[int] = mapped_column(Integer, default=365)
+    audit_days: Mapped[int] = mapped_column(Integer, default=365)
+    outbox_days: Mapped[int] = mapped_column(Integer, default=7)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+
+
+# Explicit registry for migrations, RLS and maintenance; identity audit remains the Stage 02 table.
+TENANT_TABLES = (
+    Workflow,
+    WorkflowVersion,
+    Connection,
+    Trigger,
+    WorkflowRun,
+    NodeRun,
+    NodeAttempt,
+    PolicyVersion,
+    Approval,
+    EvaluationSuite,
+    EvaluationCase,
+    EvaluationRun,
+    EvaluationResult,
+    UsageEvent,
+    OutboxEvent,
+    IdempotencyRecord,
+    RetentionPolicy,
+)
+__all__ = ["AuditLog", "TENANT_TABLES"]

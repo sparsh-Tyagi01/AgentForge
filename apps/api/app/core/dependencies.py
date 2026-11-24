@@ -7,6 +7,7 @@ from redis.retry import Retry
 from sqlalchemy import Engine, create_engine, text
 
 from app.core.config import Settings
+from app.core.database import postgres_connect_args
 
 
 class DependencyProbe(Protocol):
@@ -29,10 +30,12 @@ class InfrastructureProbe:
             pool_size=2,
             max_overflow=0,
             pool_timeout=timeout,
-            connect_args={
-                "connect_timeout": max(1, int(timeout)),
-                "options": f"-c statement_timeout={int(timeout * 1000)}",
-            },
+            connect_args=postgres_connect_args(
+                settings.database_url.get_secret_value(),
+                connect_timeout=timeout,
+                statement_timeout=timeout,
+                lock_timeout=timeout,
+            ),
         )
         client = Redis.from_url(
             settings.redis_url.get_secret_value(),

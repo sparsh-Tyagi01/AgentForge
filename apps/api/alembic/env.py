@@ -1,9 +1,9 @@
 from alembic import context
 from app.core.config import get_settings
-from app.modules.identity.models import Base
+from app.core.model_registry import metadata
 from sqlalchemy import create_engine, pool
 
-target_metadata = Base.metadata
+target_metadata = metadata()
 
 
 def run_migrations_offline() -> None:

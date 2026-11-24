@@ -13,11 +13,9 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column
 
-
-class Base(DeclarativeBase):
-    pass
+from app.core.database import Base
 
 
 class User(Base):
@@ -99,9 +97,18 @@ class IdentityIdempotency(Base):
 
 class IdentityAudit(Base):
     __tablename__ = "identity_audit_logs"
+    __table_args__ = (
+        CheckConstraint(
+            "(actor_kind = 'user' AND actor_id IS NOT NULL AND database_actor IS NULL) OR "
+            "(actor_kind = 'database' AND actor_id IS NULL AND database_actor IS NOT NULL)",
+            name="ck_audit_actor_kind",
+        ),
+    )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     organization_id: Mapped[UUID | None] = mapped_column(ForeignKey("organizations.id"), index=True)
-    actor_id: Mapped[UUID] = mapped_column(Uuid)
+    actor_id: Mapped[UUID | None] = mapped_column(Uuid)
+    actor_kind: Mapped[str] = mapped_column(String(16), default="user", server_default="user")
+    database_actor: Mapped[str | None] = mapped_column(String(128))
     action: Mapped[str] = mapped_column(String(80))
     request_id: Mapped[str | None] = mapped_column(String(36))
     details: Mapped[dict[str, str | list[str] | None]] = mapped_column(

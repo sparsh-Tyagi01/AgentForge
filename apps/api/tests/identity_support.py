@@ -27,7 +27,24 @@ class IdentityHarness:
             "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
         )
         if engine is None:
-            Base.metadata.create_all(self.engine)
+            Base.metadata.create_all(
+                self.engine,
+                tables=[
+                    table
+                    for name, table in Base.metadata.tables.items()
+                    if name
+                    in {
+                        "users",
+                        "organizations",
+                        "memberships",
+                        "oidc_login_transactions",
+                        "user_sessions",
+                        "service_accounts",
+                        "identity_idempotency",
+                        "identity_audit_logs",
+                    }
+                ],
+            )
         self.settings = Settings(
             database_url="postgresql+psycopg://localhost/test",
             redis_url="redis://localhost/0",

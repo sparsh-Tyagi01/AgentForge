@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import Field, JsonValue, StringConstraints, field_validator
 
 from app.core.contracts import Contract
+from app.modules.inference.contracts import CONFIGS, INFERENCE_CAPABILITY, NODE_TASKS
 from app.modules.integrations.actions.contracts import SPECS
 from app.modules.workflows.schemas import REFERENCE_PATTERN, Outcome, PortType
 from app.security.egress import HTTP_READ, https_target
@@ -119,6 +120,19 @@ PROVIDER_NODE_TYPES = {
     **{tool: (tool, "1") for tool in SPECS if not tool.startswith("github.")},
 }
 MANIFESTS = (
+    *(
+        Manifest(
+            node_type,
+            CONFIGS[task],
+            (Port("input", "string"),),
+            (Port("output", "object"), ERROR),
+            capability=INFERENCE_CAPABILITY,
+            timeout_seconds=18,
+            max_attempts=2,
+            retry_delay_seconds=2,
+        )
+        for node_type, task in NODE_TASKS.items()
+    ),
     Manifest("manual.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
     Manifest("webhook.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
     Manifest("cron.trigger", EmptyConfig, outputs=(EVENT,), entry=True),

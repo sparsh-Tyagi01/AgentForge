@@ -21,6 +21,7 @@ from app.modules.debugger.routes import router as debugger_router
 from app.modules.debugger.stream import StreamBudget
 from app.modules.identity.oidc import OIDCClient
 from app.modules.identity.routes import router as identity_router
+from app.modules.inference.routes import router as inference_router
 from app.modules.integrations.actions.routes import router as provider_actions_router
 from app.modules.integrations.routes import router as integration_router
 from app.modules.integrations.vault import CredentialVault
@@ -150,6 +151,7 @@ def create_app(
     application.include_router(debugger_router, prefix="/api/v1")
     application.include_router(integration_router, prefix="/api/v1")
     application.include_router(tools_router, prefix="/api/v1")
+    application.include_router(inference_router, prefix="/api/v1")
     application.include_router(provider_actions_router, prefix="/api/v1")
     return application
 

@@ -799,6 +799,61 @@ class EvaluationResult(TenantEntity, Base):
     metrics_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
 
 
+class InferenceCall(TenantEntity, Base):
+    __tablename__ = "inference_calls"
+    __table_args__ = tenant_args(
+        "inference_calls",
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "node_run_id", "id"],
+            [
+                "node_attempts.organization_id",
+                "node_attempts.run_id",
+                "node_attempts.node_run_id",
+                "node_attempts.id",
+            ],
+            name="fk_inference_attempt",
+            ondelete="CASCADE",
+        ),
+        Index("ix_inference_run", "organization_id", "run_id"),
+        Index("ix_inference_model", "organization_id", "model", "created_at"),
+        CheckConstraint(
+            "status IN ('RESERVED','REPORTED','UNCERTAIN') AND "
+            "task IN ('summarize','classify','extract') AND prompt_version >= 1",
+            name="ck_inference_binding",
+        ),
+        CheckConstraint(
+            "input_cap > 0 AND output_cap > 0 AND reserved_picos > 0 AND "
+            "(outcome IS NULL OR outcome IN "
+            "('OK','INVALID_OUTPUT','UNAVAILABLE','TIMEOUT','REJECTED','OVERRUN'))",
+            name="ck_inference_limits",
+        ),
+        CheckConstraint(
+            "(status = 'RESERVED') = (outcome IS NULL) AND "
+            "((status = 'REPORTED' AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL "
+            "AND cached_tokens IS NOT NULL AND actual_picos IS NOT NULL AND input_tokens >= 0 "
+            "AND output_tokens >= 0 AND cached_tokens BETWEEN 0 AND input_tokens "
+            "AND actual_picos >= 0) "
+            "OR (status <> 'REPORTED' AND input_tokens IS NULL AND output_tokens IS NULL "
+            "AND cached_tokens IS NULL AND actual_picos IS NULL))",
+            name="ck_inference_metering",
+        ),
+    )
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    node_run_id: Mapped[UUID] = mapped_column(Uuid)
+    model: Mapped[str] = mapped_column(String(64))
+    task: Mapped[str] = mapped_column(String(16))
+    prompt_version: Mapped[int] = mapped_column(Integer)
+    input_cap: Mapped[int] = mapped_column(Integer)
+    output_cap: Mapped[int] = mapped_column(Integer)
+    reserved_picos: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(16))
+    outcome: Mapped[str | None] = mapped_column(String(24))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cached_tokens: Mapped[int | None] = mapped_column(Integer)
+    actual_picos: Mapped[int | None] = mapped_column(BigInteger)
+
+
 class UsageEvent(TenantEntity, Base):
     __tablename__ = "usage_events"
     __table_args__ = tenant_args(
@@ -941,6 +996,7 @@ TENANT_TABLES = (
     EvaluationRun,
     EvaluationResult,
     UsageEvent,
+    InferenceCall,
     OutboxEvent,
     IdempotencyRecord,
     RetentionPolicy,

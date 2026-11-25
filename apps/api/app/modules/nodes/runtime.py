@@ -14,6 +14,7 @@ from pydantic import ConfigDict, Field, JsonValue, ValidationError, create_model
 
 from app.core.config import Settings
 from app.core.contracts import Contract
+from app.modules.inference.contracts import NODE_TASKS
 from app.modules.nodes import builtins
 from app.modules.nodes.contracts import (
     Completed,
@@ -133,6 +134,7 @@ class NodeRuntime:
         clock: Callable[[], datetime] = utc_now,
         http_action: HttpAction | None = None,
         provider_action: NodeExecutor | None = None,
+        inference_action: NodeExecutor | None = None,
     ) -> None:
         definitions = {
             key: definition(REGISTRY[key], builtins.DeterministicExecutor(operation))
@@ -143,6 +145,12 @@ class NodeRuntime:
         for key in PROVIDER_NODE_TYPES.values():
             definitions[key] = definition(
                 REGISTRY[key], provider_action or builtins.DeterministicExecutor(builtins.deny)
+            )
+        for kind in NODE_TASKS:
+            inference_key = (kind, "1")
+            definitions[inference_key] = definition(
+                REGISTRY[inference_key],
+                inference_action or builtins.DeterministicExecutor(builtins.deny),
             )
         self.registry = MappingProxyType(definitions)
         self._clock = clock

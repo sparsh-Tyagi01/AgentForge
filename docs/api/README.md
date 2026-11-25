@@ -27,3 +27,5 @@ Stage 12 connection and OAuth routes are documented in [Connection API](connecti
 Stage 13 policy and approval routes are documented in [Tool governance API](tool-governance.md).
 
 Stage 14 provider bindings, actions, and GitHub webhooks are documented in [Provider actions API](provider-actions.md).
+
+Stage 15 model selection, structured inference and usage are documented in [Inference API](inference.md).

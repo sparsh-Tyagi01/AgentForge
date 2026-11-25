@@ -12,6 +12,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import Settings
 from app.modules.identity.schemas import Role
+from app.modules.inference.accounting import model_for
+from app.modules.inference.contracts import INFERENCE_CAPABILITY
 from app.modules.integrations.actions.bindings import active_binding
 from app.modules.integrations.actions.contracts import SPECS
 from app.modules.lifecycle.service import tenant_context
@@ -168,6 +170,8 @@ def compile_for_actor(
             return False
         if manifest.capability == HTTP_READ:
             return host_allowed(settings.http_egress_hosts, organization_id, connection_id)
+        if manifest.capability == INFERENCE_CAPABILITY:
+            return model_for(settings, organization_id, connection_id) is not None
         if manifest.provider is None:
             return False
         key = (connection_id, manifest.provider, manifest.scopes, manifest.executable)

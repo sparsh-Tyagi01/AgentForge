@@ -10,6 +10,7 @@ from typing import cast
 
 from pydantic import ValidationError
 
+from app.modules.inference.contracts import InferenceConfig
 from app.modules.persistence.validation import CredentialMaterialError, validate_credential_free
 from app.modules.workflows.registry import (
     REGISTRY,
@@ -138,7 +139,12 @@ def compile_workflow(graph: WorkflowV1, *, allow: CapabilityCheck) -> Compilatio
                 )
             continue
         if manifest.capability:
-            authorization_field = "url" if isinstance(parsed, HttpConfig) else "connection_id"
+            if isinstance(parsed, HttpConfig):
+                authorization_field = "url"
+            elif isinstance(parsed, InferenceConfig):
+                authorization_field = "model"
+            else:
+                authorization_field = "connection_id"
             if not allow(manifest, parsed.model_dump()[authorization_field]):
                 issue(
                     "unauthorized_node",

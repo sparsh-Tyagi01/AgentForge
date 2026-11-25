@@ -10,6 +10,9 @@ x-api: &api
     AGENTFORGE_VAULT_REGION: ${AGENTFORGE_VAULT_REGION:-}
     AGENTFORGE_VAULT_KMS_KEY_ARN: ${AGENTFORGE_VAULT_KMS_KEY_ARN:-}
     AGENTFORGE_VAULT_NAMESPACE: ${AGENTFORGE_VAULT_NAMESPACE:-agentforge}
+    AGENTFORGE_LITELLM_ORIGIN: ${AGENTFORGE_LITELLM_ORIGIN:-}
+    AGENTFORGE_LITELLM_MODELS: ${AGENTFORGE_LITELLM_MODELS:-}
+    AGENTFORGE_INFERENCE_TENANTS: ${AGENTFORGE_INFERENCE_TENANTS:-}
     AGENTFORGE_ENVIRONMENT: ${AGENTFORGE_ENVIRONMENT:-local}
     AGENTFORGE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB}
     AGENTFORGE_REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379/0
@@ -82,6 +85,9 @@ services:
       retries: 10
   worker:
     <<: *api
+    environment:
+      <<: *api-env
+      AGENTFORGE_LITELLM_KEYS: ${AGENTFORGE_LITELLM_KEYS:-}
     restart: on-failure
     stop_grace_period: 35s
     command: [celery, -A, app.workers.celery_app:celery_app, worker, --hostname=agentforge@worker, "--queues=infrastructure,workflow,workflow.external", --concurrency=2, --loglevel=WARNING, --without-gossip, --without-mingle]

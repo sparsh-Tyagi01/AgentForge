@@ -34,3 +34,5 @@ Stage 12 connection ownership, OAuth and secret versioning are recorded in [ADR 
 Stage 13 gateway authorization and approval fencing are recorded in [ADR 0007](adr/0007-tool-gateway-approvals.md).
 
 Stage 14 provider bindings and authorization are described in [ADR 0008](adr/0008-provider-action-bindings.md).
+
+Stage 15 inference limits and metering are described in [ADR 0009](adr/0009-bounded-inference.md).

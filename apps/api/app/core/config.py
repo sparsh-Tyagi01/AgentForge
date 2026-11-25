@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.modules.inference.contracts import Model, ModelId, TenantBudget
 from app.security.egress import HOSTNAME
 
 
@@ -88,6 +89,47 @@ class Settings(BaseSettings):
     vault_region: str = Field(default="", pattern=r"^(?:[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+)?$")
     vault_kms_key_arn: str = ""
     vault_namespace: str = Field(default="agentforge", pattern=r"^[a-z][a-z0-9-]{0,62}$")
+
+    litellm_origin: str = ""
+    litellm_models: dict[ModelId, Model] = Field(default_factory=dict, max_length=32)
+    inference_tenants: dict[UUID, TenantBudget] = Field(default_factory=dict)
+    litellm_keys: dict[UUID, SecretStr] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def inference_configuration(self) -> "Settings":
+        if self.litellm_origin:
+            origin = urlsplit(self.litellm_origin)
+            if (
+                origin.scheme != "https"
+                or not origin.hostname
+                or origin.username
+                or origin.password
+                or origin.path
+                or origin.query
+                or origin.fragment
+                or not HOSTNAME.fullmatch(origin.hostname)
+                or origin.port not in (None, 443)
+            ):
+                raise ValueError("LiteLLM requires a trusted HTTPS origin without a path")
+        model_names = {model.proxy_alias for model in self.litellm_models.values()}
+        distinct_keys = {key.get_secret_value() for key in self.litellm_keys.values()}
+        if (
+            (self.litellm_models or self.inference_tenants or self.litellm_keys)
+            and not self.litellm_origin
+            or len(model_names) != len(self.litellm_models)
+            or len(distinct_keys) != len(self.litellm_keys)
+            or any(
+                not set(item.models) <= self.litellm_models.keys()
+                for item in self.inference_tenants.values()
+            )
+            or any(
+                org not in self.inference_tenants
+                or not fullmatch(r"[!-~]{12,512}", key.get_secret_value())
+                for org, key in self.litellm_keys.items()
+            )
+        ):
+            raise ValueError("Invalid inference model, tenant or virtual key configuration")
+        return self
 
     @model_validator(mode="after")
     def integration_configuration(self) -> "Settings":

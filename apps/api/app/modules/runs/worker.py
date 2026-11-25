@@ -12,6 +12,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.modules.identity.models import Organization
+from app.modules.inference.accounting import Permit as InferencePermit
+from app.modules.inference.accounting import lock_org, reserve
+from app.modules.inference.contracts import CONFIGS, INFERENCE_CAPABILITY, NODE_TASKS
+from app.modules.inference.executor import InferenceExecutor
 from app.modules.integrations.actions.contracts import SPECS
 from app.modules.lifecycle.service import tenant_context
 from app.modules.nodes.contracts import (
@@ -63,7 +67,7 @@ class Claim:
     rejection: ErrorCode | NodeError | None
     correlation_id: UUID
     workflow_version_id: UUID
-    permit: HttpPermit | ProviderPermit | None = None
+    permit: HttpPermit | ProviderPermit | InferencePermit | None = None
     approval_required: bool = False
 
 
@@ -81,7 +85,10 @@ def claim(
             WorkflowRun.id == message.run_id,
         )
     )
-    if isinstance(capabilities, list) and any(
+    if isinstance(capabilities, list) and INFERENCE_CAPABILITY in capabilities:
+        # One ledger reservation per tenant at a time, across every worker and run.
+        lock_org(db, message.organization_id)
+    elif isinstance(capabilities, list) and any(
         cap == HTTP_READ or cap in SPECS for cap in capabilities
     ):
         # Tool runs share the API's lock order: organization before run before approval.
@@ -159,9 +166,18 @@ def claim(
         else frozenset(),
     )
     rejection: ErrorCode | NodeError | None = None
-    permit = None
+    permit: HttpPermit | ProviderPermit | InferencePermit | None = None
     approval_required = False
-    if (
+    if manifest.capability == INFERENCE_CAPABILITY and settings is not None and allowed:
+        task = NODE_TASKS[spec.type]
+        inference = reserve(
+            db, settings, run, attempt, task, CONFIGS[task], config, ctx.inputs.get("input"), at
+        )
+        if isinstance(inference, InferencePermit):
+            permit = inference
+        else:
+            rejection = inference
+    elif (
         manifest.capability in {HTTP_READ, *SPECS}
         and settings is not None
         and node.resolved_inputs is not None
@@ -304,6 +320,9 @@ async def execute_with_heartbeat(
                 claimed.permit, PolicyHttpAction(settings.http_egress_hosts)
             )
             if isinstance(claimed.permit, HttpPermit)
+            else None,
+            inference_action=InferenceExecutor(engine, settings, claimed.permit)
+            if isinstance(claimed.permit, InferencePermit)
             else None,
             provider_action=ProviderExecutor(claimed.permit, settings)
             if isinstance(claimed.permit, ProviderPermit)

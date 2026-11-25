@@ -164,7 +164,7 @@ class Bytes(httpx.AsyncByteStream):
         yield self.body
 
 
-def mock_action(settings, monkeypatch, send, addresses=("93.184.216.34",)):
+def mock_action(settings, send, addresses=("93.184.216.34",)):
     queries = []
 
     async def lookup(host):
@@ -174,8 +174,7 @@ def mock_action(settings, monkeypatch, send, addresses=("93.184.216.34",)):
     action = PolicyHttpAction(
         settings.http_egress_hosts, resolver=lookup, transport=httpx.MockTransport(send)
     )
-    monkeypatch.setattr(runtime, "PolicyHttpAction", lambda rules: action)
-    return runtime.NodeRuntime(settings, clock=lambda: NOW), queries
+    return runtime.NodeRuntime(settings, clock=lambda: NOW, http_action=action), queries
 
 
 def http(sdk, **changes):
@@ -186,7 +185,7 @@ def http(sdk, **changes):
     return asyncio.run(sdk.execute("http.request", "1", {"url": URL}, ctx))
 
 
-def test_http_uses_pinned_address_and_returns_only_typed_json(settings, monkeypatch):
+def test_http_uses_pinned_address_and_returns_only_typed_json(settings):
     def send(request):
         assert request.method == "GET"
         assert request.url == httpx.URL("https://93.184.216.34/metrics")
@@ -202,7 +201,7 @@ def test_http_uses_pinned_address_and_returns_only_typed_json(settings, monkeypa
             stream=Bytes(b'{"count":3}'),
         )
 
-    sdk, queries = mock_action(settings, monkeypatch, send)
+    sdk, queries = mock_action(settings, send)
     result = http(sdk)
     assert isinstance(result, Completed) and result.outputs == {"output": {"count": 3}}
     assert queries == ["reports.example.net"]
@@ -219,20 +218,20 @@ def test_http_uses_pinned_address_and_returns_only_typed_json(settings, monkeypa
         (),
     ],
 )
-def test_http_blocks_nonpublic_or_missing_dns(settings, monkeypatch, addresses):
+def test_http_blocks_nonpublic_or_missing_dns(settings, addresses):
     def send(request):
         pytest.fail("Unsafe destination received a request")
 
-    sdk, queries = mock_action(settings, monkeypatch, send, addresses)
+    sdk, queries = mock_action(settings, send, addresses)
     assert http(sdk).error.code == "EGRESS_DENIED"
     assert len(queries) == 1
 
 
-def test_http_requires_grant_policy_and_attempt_budget_before_network(settings, monkeypatch):
+def test_http_requires_grant_policy_and_attempt_budget_before_network(settings):
     def send(request):
         pytest.fail("Unauthorized request reached transport")
 
-    sdk, queries = mock_action(settings, monkeypatch, send)
+    sdk, queries = mock_action(settings, send)
     assert http(sdk, capability_grants=frozenset()).error.code == "UNAUTHORIZED"
     assert http(sdk, organization_id=uuid4()).error.code == "EGRESS_DENIED"
     assert http(sdk, attempt_number=3).error.code == "ATTEMPT_LIMIT"
@@ -250,7 +249,7 @@ def test_http_requires_grant_policy_and_attempt_budget_before_network(settings, 
         (200, b'{"refresh_token":"secret"}', {}, "INVALID_OUTPUT"),
     ],
 )
-def test_http_rejects_unsafe_responses(settings, monkeypatch, status, body, headers, code):
+def test_http_rejects_unsafe_responses(settings, status, body, headers, code):
     calls = []
 
     def send(request):
@@ -259,18 +258,18 @@ def test_http_rejects_unsafe_responses(settings, monkeypatch, status, body, head
             status, headers={"content-type": "application/json"} | headers, stream=Bytes(body)
         )
 
-    sdk, _ = mock_action(settings, monkeypatch, send)
+    sdk, _ = mock_action(settings, send)
     result = http(sdk)
     assert result.error.code == code and result.retry_at is None
     assert "secret" not in result.model_dump_json()
     assert len(calls) == 1
 
 
-def test_http_retries_are_bounded_and_reported_without_sleep(settings, monkeypatch):
+def test_http_retries_are_bounded_and_reported_without_sleep(settings):
     def send(request):
         return httpx.Response(503, stream=Bytes(b"private provider diagnostics"))
 
-    sdk, queries = mock_action(settings, monkeypatch, send)
+    sdk, queries = mock_action(settings, send)
     first = http(sdk)
     assert first.error.code == "HTTP_UNAVAILABLE" and first.error.retryable
     assert first.retry_at == NOW + timedelta(seconds=2)
@@ -279,7 +278,7 @@ def test_http_retries_are_bounded_and_reported_without_sleep(settings, monkeypat
     assert http(sdk, deadline=NOW + timedelta(seconds=1)).retry_at is None
 
 
-def test_http_times_out_and_cancels_transport(settings, monkeypatch):
+def test_http_times_out_and_cancels_transport(settings):
     cancelled = []
 
     async def send(request):
@@ -288,7 +287,7 @@ def test_http_times_out_and_cancels_transport(settings, monkeypatch):
         finally:
             cancelled.append(True)
 
-    sdk, _ = mock_action(settings, monkeypatch, send)
+    sdk, _ = mock_action(settings, send)
     result = http(sdk, deadline=NOW + timedelta(milliseconds=20))
     assert result.error.code == "TIMEOUT"
     assert result.retry_at is None and cancelled == [True]
@@ -335,7 +334,7 @@ def test_http_rejects_invalid_destinations(settings, url):
     assert url not in result.model_dump_json()
 
 
-def test_external_cancellation_propagates(settings, monkeypatch):
+def test_external_cancellation_propagates(settings):
     async def scenario():
         started = asyncio.Event()
 
@@ -343,7 +342,7 @@ def test_external_cancellation_propagates(settings, monkeypatch):
             started.set()
             await asyncio.sleep(60)
 
-        sdk, _ = mock_action(settings, monkeypatch, send)
+        sdk, _ = mock_action(settings, send)
         task = asyncio.create_task(
             sdk.execute(
                 "http.request",

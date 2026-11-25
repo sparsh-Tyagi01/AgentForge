@@ -135,7 +135,7 @@ def test_interrupted_external_attempt_is_unknown_and_requires_replay_ack(
     workflow, run, message = external_run(h)
     if cancel:
         with Session(h.engine) as db, db.begin():
-            attempt = worker.claim(db, message)
+            attempt = worker.claim(db, message, settings=h.settings)
             assert attempt is not None and attempt.rejection is None
         attempt_id = attempt.context.attempt_id
         assert h.client.post(url(h, run) + "/cancel", headers=h.headers).status_code == 202
@@ -215,7 +215,7 @@ def mock_http(monkeypatch, handler):
     def adapter(hosts):
         return PolicyHttpAction(hosts, resolver=resolver, transport=httpx.MockTransport(handler))
 
-    monkeypatch.setattr("app.modules.nodes.runtime.PolicyHttpAction", adapter)
+    monkeypatch.setattr("app.modules.runs.worker.PolicyHttpAction", adapter)
 
 
 def test_http_retry_after_persists_wait_and_retries_read(pg_identity, monkeypatch):

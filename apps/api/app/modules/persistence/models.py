@@ -673,7 +673,20 @@ class Approval(TenantEntity, Base):
             name="ck_approval_approver",
         ),
         CheckConstraint("expires_at > created_at", name="ck_approval_expiry"),
+        CheckConstraint(
+            "initiator_id IS NULL OR (node_run_id IS NOT NULL AND connection_id IS NULL "
+            "AND tool = 'http.request.read' AND approver_id IS DISTINCT FROM initiator_id)",
+            name="ck_gateway_approval_binding",
+        ),
         Index("ix_approval_tenant_pending", "organization_id", "status", "expires_at"),
+        Index(
+            "uq_gateway_approval_node",
+            "organization_id",
+            "run_id",
+            "node_run_id",
+            unique=True,
+            postgresql_where=text("initiator_id IS NOT NULL"),
+        ),
     )
     run_id: Mapped[UUID] = mapped_column(Uuid)
     node_run_id: Mapped[UUID | None] = mapped_column(Uuid)
@@ -684,6 +697,9 @@ class Approval(TenantEntity, Base):
     arguments_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
     action_hash: Mapped[str] = mapped_column(String(64), server_default="")
     approver_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    initiator_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_gateway_approval_initiator")
+    )
     status: Mapped[str] = mapped_column(String(16), default="REQUESTED", server_default="REQUESTED")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -25,6 +25,7 @@ from app.modules.integrations.routes import router as integration_router
 from app.modules.integrations.vault import CredentialVault
 from app.modules.lifecycle.routes import router as lifecycle_router
 from app.modules.runs.routes import router as runs_router
+from app.modules.tools.routes import router as tools_router
 from app.modules.triggers.routes import router as triggers_router
 from app.modules.workflows.lifecycle_routes import router as workflows_router
 from app.modules.workflows.routes import router as compiler_router
@@ -147,6 +148,7 @@ def create_app(
     application.include_router(triggers_router, prefix="/api/v1")
     application.include_router(debugger_router, prefix="/api/v1")
     application.include_router(integration_router, prefix="/api/v1")
+    application.include_router(tools_router, prefix="/api/v1")
     return application
 
 

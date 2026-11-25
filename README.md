@@ -97,3 +97,5 @@ Stage 10 adds [execution debugger APIs](docs/api/execution-debugger.md), [ordere
 Stage 11 adds a browser workflow editor at /workflows. See the [editor runbook](docs/operations/workflow-editor.md) and [delivery report](docs/operations/stage11-delivery.md).
 
 Stage 12 adds tenant-scoped Gmail OAuth connections and AWS Secrets Manager credential storage. See the [connection API](docs/api/connections.md), [operations runbook](docs/operations/integration-connections.md), [architecture decision](docs/architecture/adr/0006-oauth-connections-and-vault.md) and [delivery report](docs/operations/stage12-delivery.md).
+
+Stage 13 routes outbound workflow reads through a tenant policy gateway and supports durable, single-use approvals. See the [tool governance API](docs/api/tool-governance.md) and [deployment runbook](docs/operations/tool-gateway.md).

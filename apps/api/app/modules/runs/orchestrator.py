@@ -6,11 +6,13 @@ from typing import cast
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
+from app.modules.identity.models import IdentityAudit
 from app.modules.nodes.contracts import Completed, ErrorCode, Failed, NodeError, NodeResult
 from app.modules.persistence.models import (
+    Approval,
     JsonObject,
     NodeAttempt,
     NodeRun,
@@ -29,6 +31,8 @@ from app.modules.runs.contracts import (
     Delivery,
 )
 from app.modules.runs.dependencies import Source, resolve_inputs
+from app.modules.tools.contracts import ApprovalRequired
+from app.modules.tools.gateway import current_policy, managed_approval
 from app.modules.workflows.registry import REGISTRY, Manifest
 from app.modules.workflows.schemas import CompiledWorkflow
 from app.security.egress import HTTP_READ
@@ -45,7 +49,7 @@ UNCERTAIN_ERRORS = {
     "INTERNAL_ERROR",
     "INVALID_OUTPUT",
 }
-RESULT = TypeAdapter(NodeResult)
+RESULT = TypeAdapter(NodeResult | ApprovalRequired)
 
 
 def database_now(db: Session) -> datetime:
@@ -176,11 +180,15 @@ def finish_attempt(
             and attempt.attempt_no < MAX_CLAIMS
             and node.dispatch_count < MAX_DISPATCHES
         ):
-            due = max(
-                result.retry_at,
-                at
-                + retry_delay(node.id, node.sdk_attempt, base=manifest.retry_delay_seconds, cap=60),
-            )
+            # An approved call spends its exact-action grant even when the provider fails.
+            if manifest.capability != HTTP_READ or managed_approval(db, node) is None:
+                due = max(
+                    result.retry_at,
+                    at
+                    + retry_delay(
+                        node.id, node.sdk_attempt, base=manifest.retry_delay_seconds, cap=60
+                    ),
+                )
         if due is not None and run.deadline_at is not None and due < run.deadline_at:
             node.sdk_attempt += 1
             node.status = "WAITING"
@@ -194,6 +202,9 @@ def finish_attempt(
                     mode="json"
                 )
             }
+    elif isinstance(result, ApprovalRequired):
+        attempt.status = "COMPLETED"
+        node.status = "WAITING_APPROVAL"
     else:
         attempt.status = "COMPLETED"
         if attempt.attempt_no >= MAX_CLAIMS:
@@ -218,6 +229,42 @@ def clear_pending(db: Session, run: WorkflowRun) -> None:
     )
 
 
+def audit_approval_end(db: Session, run: WorkflowRun, approval_id: UUID, status: str) -> None:
+    db.add(
+        IdentityAudit(
+            organization_id=run.organization_id,
+            actor_kind="database",
+            database_actor=str(db.scalar(text("SELECT current_user"))),
+            action="tool.approval_closed",
+            resource_id=approval_id,
+            request_id=str(run.correlation_id or run.id),
+            details={"run_id": str(run.id), "status": status},
+        )
+    )
+
+
+def resume_approval(db: Session, run: WorkflowRun, node: NodeRun, at: datetime) -> None:
+    approval = managed_approval(db, node)
+    if approval is None or approval.status not in {"REQUESTED", "APPROVED"}:
+        fail_node(node, "UNAUTHORIZED", reason_code="APPROVAL_INVALID")
+        return
+    if approval.expires_at <= at:
+        approval.status = "EXPIRED"
+        audit_approval_end(db, run, approval.id, approval.status)
+        fail_node(node, "UNAUTHORIZED", reason_code="APPROVAL_EXPIRED")
+        return
+    try:
+        version, _ = current_policy(db, run.organization_id)
+    except ValidationError:
+        version = None
+    if version is None or version.id != approval.policy_version_id:
+        approval.status = "REVOKED"
+        audit_approval_end(db, run, approval.id, approval.status)
+        fail_node(node, "UNAUTHORIZED", reason_code="APPROVAL_POLICY_CHANGED")
+    elif approval.status == "APPROVED":
+        node.status = "READY"
+
+
 def stop(
     db: Session,
     run: WorkflowRun,
@@ -226,6 +273,20 @@ def stop(
     at: datetime,
     manifests: dict[str, Manifest | None] | None = None,
 ) -> None:
+    approval_status = "EXPIRED" if status == "TIMED_OUT" else "REVOKED"
+    closed_ids = db.scalars(
+        update(Approval)
+        .where(
+            Approval.organization_id == run.organization_id,
+            Approval.run_id == run.id,
+            Approval.initiator_id.is_not(None),
+            Approval.status.in_(("REQUESTED", "APPROVED")),
+        )
+        .values(status=approval_status)
+        .returning(Approval.id)
+    )
+    for approval_id in closed_ids:
+        audit_approval_end(db, run, approval_id, approval_status)
     for node in nodes.values():
         if node.status == "RUNNING":
             attempt = current_attempt(db, node)
@@ -300,6 +361,8 @@ def advance(db: Session, run: WorkflowRun, *, at: datetime | None = None) -> Non
                 else:
                     dead_letter(db, node, "CLAIM_EXHAUSTED", attempt)
                     fail_node(node, "ATTEMPT_LIMIT")
+        elif node.status == "WAITING_APPROVAL":
+            resume_approval(db, run, node, at)
         elif node.status == "WAITING" and node.wake_at is not None and node.wake_at <= at:
             node.status = "READY"
         elif node.status == "QUEUED":

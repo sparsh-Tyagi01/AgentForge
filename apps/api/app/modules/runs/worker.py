@@ -11,7 +11,7 @@ from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.modules.identity.models import Membership, User
+from app.modules.identity.models import Organization
 from app.modules.lifecycle.service import tenant_context
 from app.modules.nodes.contracts import (
     Completed,
@@ -38,8 +38,17 @@ from app.modules.runs.orchestrator import (
     lock_run,
     read_plan,
 )
+from app.modules.tools.contracts import ApprovalRequired
+from app.modules.tools.gateway import (
+    ADMIN_ROLES,
+    AuthorizedHttpAction,
+    HttpPermit,
+    authorize_tool,
+    role_for,
+)
 from app.modules.workflows.registry import REGISTRY
 from app.modules.workflows.schemas import WorkflowV1
+from app.security.egress import HTTP_READ, PolicyHttpAction
 
 
 @dataclass(frozen=True)
@@ -48,17 +57,35 @@ class Claim:
     node_type: str
     version: str
     config: JsonObject
-    rejection: ErrorCode | None
+    rejection: ErrorCode | NodeError | None
     correlation_id: UUID
     workflow_version_id: UUID
+    permit: HttpPermit | None = None
+    approval_required: bool = False
 
 
 TASK_TIME_LIMIT = 30
 log = logging.getLogger("agentforge")
 
 
-def claim(db: Session, message: Delivery, *, lease_seconds: int = 12) -> Claim | None:
+def claim(
+    db: Session, message: Delivery, *, lease_seconds: int = 12, settings: Settings | None = None
+) -> Claim | None:
     tenant_context(db, message.organization_id)
+    capabilities = db.scalar(
+        select(WorkflowRun.plan_jsonb["capabilities"]).where(
+            WorkflowRun.organization_id == message.organization_id,
+            WorkflowRun.id == message.run_id,
+        )
+    )
+    if isinstance(capabilities, list) and HTTP_READ in capabilities:
+        # Tool runs share the API's lock order: organization before run before approval.
+        # Deterministic runs keep the existing independent claim path.
+        db.scalar(
+            select(Organization.id)
+            .where(Organization.id == message.organization_id)
+            .with_for_update(read=True)
+        )
     run = lock_run(db, message.organization_id, message.run_id)
     if run is None or run.status in RUN_DONE or run.cancel_requested_at is not None:
         return None
@@ -95,17 +122,9 @@ def claim(db: Session, message: Delivery, *, lease_seconds: int = 12) -> Claim |
     for port in manifest.inputs:
         config.pop(port.name, None)
 
-    role = db.scalar(
-        select(Membership.role)
-        .join(User, User.id == Membership.user_id)
-        .where(
-            Membership.organization_id == run.organization_id,
-            Membership.user_id == run.requested_by,
-            User.active.is_(True),
-        )
-    )
+    role = role_for(db, run.organization_id, run.requested_by)
     allowed = role in {"owner", "admin", "editor"} and (
-        not manifest.capability or role in {"owner", "admin"}
+        not manifest.capability or role in ADMIN_ROLES
     )
     attempt = NodeAttempt(
         organization_id=run.organization_id,
@@ -115,9 +134,6 @@ def claim(db: Session, message: Delivery, *, lease_seconds: int = 12) -> Claim |
         fencing_token=(previous.fencing_token + 1 if previous else 1),
         dispatch_id=message.dispatch_id,
         lease_expires_at=min(run.deadline_at, at + timedelta(seconds=lease_seconds)),
-        external_started_at=at
-        if allowed and manifest.capability and node.resolved_inputs is not None
-        else None,
     )
     db.add(attempt)
     db.flush()
@@ -137,8 +153,41 @@ def claim(db: Session, message: Delivery, *, lease_seconds: int = 12) -> Claim |
         if allowed and manifest.capability
         else frozenset(),
     )
-    rejection: ErrorCode | None = None
-    if not allowed:
+    rejection: ErrorCode | NodeError | None = None
+    permit = None
+    approval_required = False
+    if (
+        manifest.capability == HTTP_READ
+        and settings is not None
+        and node.resolved_inputs is not None
+    ):
+        decision = authorize_tool(
+            db,
+            settings,
+            run,
+            node,
+            attempt,
+            version,
+            {
+                "run_id": run.id,
+                "node_id": node.node_id,
+                "arguments": config,
+                "tool": HTTP_READ,
+                "idempotency_key": attempt.id.hex,
+            },
+            at,
+        )
+        if isinstance(decision, HttpPermit):
+            permit = decision
+        elif isinstance(decision, ApprovalRequired):
+            # Commit the approval and the waiting result together. A crash after
+            # the claim cannot leave an approval with no corresponding wait.
+            attempt.result_jsonb = decision.model_dump(mode="json")
+            run.next_tick_at = at
+            approval_required = True
+        else:
+            rejection = decision
+    elif not allowed or manifest.capability:
         rejection = "UNAUTHORIZED"
     elif node.resolved_inputs is None:
         rejection = "INVALID_INPUT"
@@ -150,6 +199,8 @@ def claim(db: Session, message: Delivery, *, lease_seconds: int = 12) -> Claim |
         rejection,
         run.correlation_id or run.id,
         run.workflow_version_id,
+        permit,
+        approval_required,
     )
 
 
@@ -239,9 +290,14 @@ async def execute_with_heartbeat(
             )
 
     execution = asyncio.create_task(
-        NodeRuntime(settings).execute(
-            claimed.node_type, claimed.version, claimed.config, claimed.context
-        )
+        NodeRuntime(
+            settings,
+            http_action=AuthorizedHttpAction(
+                claimed.permit, PolicyHttpAction(settings.http_egress_hosts)
+            )
+            if claimed.permit is not None
+            else None,
+        ).execute(claimed.node_type, claimed.version, claimed.config, claimed.context)
     )
     try:
         while True:
@@ -262,8 +318,10 @@ async def execute_with_heartbeat(
 
 def execute_delivery(engine: Engine, settings: Settings, message: Delivery) -> None:
     with Session(engine) as db, db.begin():
-        claimed = claim(db, message, lease_seconds=settings.workflow_lease_seconds)
-    if claimed is None:
+        claimed = claim(
+            db, message, lease_seconds=settings.workflow_lease_seconds, settings=settings
+        )
+    if claimed is None or claimed.approval_required:
         return
     identifiers = {
         "correlation_id": claimed.correlation_id,
@@ -278,7 +336,8 @@ def execute_delivery(engine: Engine, settings: Settings, message: Delivery) -> N
     if claimed.rejection is None:
         result = asyncio.run(execute_with_heartbeat(engine, settings, message, claimed))
     else:
-        result = Failed(error=NodeError(code=claimed.rejection))
+        error = claimed.rejection
+        result = Failed(error=error if isinstance(error, NodeError) else NodeError(code=error))
     if result is not None:
         with Session(engine) as db, db.begin():
             recorded = report(db, message, claimed.context.attempt_id, result)

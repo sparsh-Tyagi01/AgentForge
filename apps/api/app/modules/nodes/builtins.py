@@ -115,8 +115,10 @@ def wrap_error(config: Contract, ctx: NodeContext, now: datetime) -> Completed:
 
 @dataclass(frozen=True)
 class HttpExecutor:
-    action: HttpAction
+    action: HttpAction | None
 
     async def execute(self, config: Contract, ctx: NodeContext, now: datetime) -> Completed:
+        if self.action is None:
+            raise NodeFault("UNAUTHORIZED")
         result = await self.action.get_json(ctx.organization_id, cast(HttpConfig, config).url)
         return Completed(outputs={"output": result})

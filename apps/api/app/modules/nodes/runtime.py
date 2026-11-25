@@ -30,7 +30,7 @@ from app.modules.nodes.contracts import (
 from app.modules.persistence.validation import validate_credential_free
 from app.modules.workflows.registry import INGRESS_TYPES, MANUAL_INGRESS, REGISTRY, Manifest, Port
 from app.modules.workflows.schemas import MAX_FAN_IN, Outcome, PortType
-from app.security.egress import PolicyHttpAction
+from app.security.egress import HttpAction
 
 logger = logging.getLogger("agentforge")
 MAX_VALUE_BYTES = 64 * 1024
@@ -117,15 +117,19 @@ def definition(manifest: Manifest, executor: NodeExecutor) -> NodeDefinition:
 
 
 class NodeRuntime:
-    def __init__(self, settings: Settings, *, clock: Callable[[], datetime] = utc_now) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        clock: Callable[[], datetime] = utc_now,
+        http_action: HttpAction | None = None,
+    ) -> None:
         definitions = {
             key: definition(REGISTRY[key], builtins.DeterministicExecutor(operation))
             for key, operation in EXECUTORS.items()
         }
         key = ("http.request", "1")
-        definitions[key] = definition(
-            REGISTRY[key], builtins.HttpExecutor(PolicyHttpAction(settings.http_egress_hosts))
-        )
+        definitions[key] = definition(REGISTRY[key], builtins.HttpExecutor(http_action))
         self.registry = MappingProxyType(definitions)
         self._clock = clock
 

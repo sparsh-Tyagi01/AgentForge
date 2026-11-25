@@ -60,7 +60,7 @@ def test_invalid_config_error_hides_secret_input():
 @pytest.mark.parametrize(
     "changes",
     [
-        {"oidc_enabled": True},
+        {"oidc_enabled": True, "oidc_client_secret": None},
         {"public_origin": "http://localhost:3000"},
         {"public_origin": "https://localhost:3000/path"},
         {"auth_secret": "short"},

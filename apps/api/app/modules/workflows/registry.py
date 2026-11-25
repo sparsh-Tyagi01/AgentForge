@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import Field, JsonValue, StringConstraints, field_validator
 
 from app.core.contracts import Contract
+from app.modules.integrations.actions.contracts import SPECS
 from app.modules.workflows.schemas import REFERENCE_PATTERN, Outcome, PortType
 from app.security.egress import HTTP_READ, https_target
 
@@ -104,16 +105,51 @@ class Manifest:
     max_attempts: int = 1
     retry_delay_seconds: int = 0
     executable: bool = True
+    writes: bool = False
 
 
 ERROR = Port("error", "error", "error")
 EVENT = Port("event", "object")
 MANUAL_INGRESS = (EVENT,)
 INGRESS_TYPES = frozenset({"manual.trigger", "webhook.trigger", "cron.trigger"})
+GITHUB_INGRESS = ("github.pr_trigger", "2")
+PROVIDER_NODE_TYPES = {
+    "github.pull_requests.read": ("github.read_pr", "2"),
+    "github.pull_requests.comment": ("github.comment_pr", "1"),
+    **{tool: (tool, "1") for tool in SPECS if not tool.startswith("github.")},
+}
 MANIFESTS = (
     Manifest("manual.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
     Manifest("webhook.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
     Manifest("cron.trigger", EmptyConfig, outputs=(EVENT,), entry=True),
+    Manifest(
+        GITHUB_INGRESS[0],
+        GitHubConfig,
+        outputs=(EVENT,),
+        entry=True,
+        version=GITHUB_INGRESS[1],
+        capability="github.events.read",
+        provider="github",
+        scopes=("pull_requests:read",),
+    ),
+    *(
+        Manifest(
+            node_type,
+            GitHubConfig,
+            (Port("input", "object"),),
+            (Port("output", "object"), ERROR),
+            capability=tool,
+            provider=spec.provider,
+            scopes=(spec.scope,),
+            version=version,
+            timeout_seconds=20,
+            max_attempts=1 if spec.write else 2,
+            retry_delay_seconds=2,
+            writes=spec.write,
+        )
+        for tool, (node_type, version) in PROVIDER_NODE_TYPES.items()
+        for spec in [SPECS[tool]]
+    ),
     Manifest(
         "github.pr_trigger",
         GitHubConfig,
@@ -221,7 +257,7 @@ class NodeDescription(Contract):
     retry_delay_seconds: int = 0
     executable: bool = True
     ingress_schema: dict[str, JsonValue] | None = None
-    side_effect: Literal["none", "read"]
+    side_effect: Literal["none", "read", "write"]
 
 
 def port_object_schema(ports: tuple[Port, ...]) -> dict[str, JsonValue]:
@@ -288,7 +324,7 @@ def describe(manifest: Manifest) -> NodeDescription:
         retry_delay_seconds=manifest.retry_delay_seconds,
         executable=manifest.executable,
         ingress_schema=port_object_schema(MANUAL_INGRESS)
-        if manifest.type in INGRESS_TYPES
+        if manifest.type in INGRESS_TYPES or (manifest.type, manifest.version) == GITHUB_INGRESS
         else None,
-        side_effect="read" if manifest.capability else "none",
+        side_effect="write" if manifest.writes else "read" if manifest.capability else "none",
     )

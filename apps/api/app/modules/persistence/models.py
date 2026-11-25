@@ -213,7 +213,8 @@ class Trigger(TenantEntity, Base):
         UniqueConstraint("organization_id", "webhook_key_id", name="uq_trigger_webhook_key"),
         CheckConstraint(
             "(version_id IS NULL AND configured_by IS NULL AND webhook_key_id IS NULL) OR "
-            "(version_id IS NOT NULL AND configured_by IS NOT NULL AND connection_id IS NULL "
+            "(version_id IS NOT NULL AND configured_by IS NOT NULL "
+            "AND (connection_id IS NULL OR type = 'webhook') "
             "AND type IN ('manual','webhook','cron') "
             "AND (webhook_key_id IS NOT NULL) = (type = 'webhook') "
             "AND (cron_expression IS NOT NULL) = (type = 'cron') "
@@ -674,8 +675,13 @@ class Approval(TenantEntity, Base):
         ),
         CheckConstraint("expires_at > created_at", name="ck_approval_expiry"),
         CheckConstraint(
-            "initiator_id IS NULL OR (node_run_id IS NOT NULL AND connection_id IS NULL "
-            "AND tool = 'http.request.read' AND approver_id IS DISTINCT FROM initiator_id)",
+            "initiator_id IS NULL OR (node_run_id IS NOT NULL "
+            "AND approver_id IS DISTINCT FROM initiator_id AND "
+            "((connection_id IS NULL AND tool = 'http.request.read') OR "
+            "(connection_id IS NOT NULL AND tool IN "
+            "('github.pull_requests.read','github.pull_requests.comment','telegram.send_message',"
+            "'gmail.read_message','gmail.create_draft','slack.post_message','sheets.read_values',"
+            "'sheets.append_values'))))",
             name="ck_gateway_approval_binding",
         ),
         Index("ix_approval_tenant_pending", "organization_id", "status", "expires_at"),

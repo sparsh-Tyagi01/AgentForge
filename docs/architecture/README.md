@@ -32,3 +32,5 @@ Stage 10 debugger and SSE design: [execution debugger](execution-debugger.md).
 Stage 12 connection ownership, OAuth and secret versioning are recorded in [ADR 0006](adr/0006-oauth-connections-and-vault.md).
 
 Stage 13 gateway authorization and approval fencing are recorded in [ADR 0007](adr/0007-tool-gateway-approvals.md).
+
+Stage 14 provider bindings and authorization are described in [ADR 0008](adr/0008-provider-action-bindings.md).

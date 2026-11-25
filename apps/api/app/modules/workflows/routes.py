@@ -12,6 +12,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import Settings
 from app.modules.identity.schemas import Role
+from app.modules.integrations.actions.bindings import active_binding
+from app.modules.integrations.actions.contracts import SPECS
 from app.modules.lifecycle.service import tenant_context
 from app.modules.persistence.models import Connection
 from app.modules.workflows.compiler import compile_workflow
@@ -159,7 +161,7 @@ def validate(
 def compile_for_actor(
     graph: WorkflowV1, organization_id: UUID, role: Role, db: DB, settings: Settings
 ) -> CompilationResult:
-    checked: dict[tuple[str, str, tuple[str, ...]], bool] = {}
+    checked: dict[tuple[str, str, tuple[str, ...], bool], bool] = {}
 
     def allow(manifest: Manifest, connection_id: str) -> bool:
         if role not in {"owner", "admin"}:
@@ -168,9 +170,24 @@ def compile_for_actor(
             return host_allowed(settings.http_egress_hosts, organization_id, connection_id)
         if manifest.provider is None:
             return False
-        key = (connection_id, manifest.provider, manifest.scopes)
+        key = (connection_id, manifest.provider, manifest.scopes, manifest.executable)
         if key not in checked:
             tenant_context(db, organization_id)
+            if manifest.executable and (
+                manifest.capability in SPECS or manifest.capability == "github.events.read"
+            ):
+                checked[key] = (
+                    active_binding(
+                        db,
+                        organization_id,
+                        UUID(connection_id),
+                        manifest.scopes,
+                        manifest.provider,
+                        settings.vault_namespace,
+                    )
+                    is not None
+                )
+                return checked[key]
             scopes = db.scalar(
                 select(Connection.granted_scopes).where(
                     Connection.organization_id == organization_id,

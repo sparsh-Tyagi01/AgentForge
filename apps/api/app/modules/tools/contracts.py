@@ -7,14 +7,15 @@ from uuid import UUID
 from pydantic import Field, StringConstraints, field_validator
 
 from app.core.contracts import Contract
-from app.modules.workflows.registry import HttpConfig
+from app.modules.integrations.actions.contracts import Action
+from app.modules.nodes.contracts import JsonObject
 from app.modules.workflows.schemas import Identifier
 from app.security.egress import HOSTNAME
 
 Decision = Literal["ALLOW", "DENY", "REQUIRE_APPROVAL"]
 ApprovalStatus = Literal["REQUESTED", "APPROVED", "REJECTED", "EXPIRED", "REVOKED", "CONSUMED"]
 ActionHash = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
-Tool = Literal["http.request.read"]
+Tool = Literal["http.request.read"] | Action
 JsonUUID = Annotated[UUID, Field(strict=False)]
 
 
@@ -22,8 +23,8 @@ class ToolProposal(Contract):
     run_id: JsonUUID
     node_id: Identifier
     tool: Tool
-    connection_id: None = None
-    arguments: HttpConfig
+    connection_id: JsonUUID | None = None
+    arguments: JsonObject
     idempotency_key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 
 
@@ -71,6 +72,9 @@ class ApprovalOutput(Contract):
     status: ApprovalStatus
     expires_at: datetime
     consumed_at: datetime | None
+    connection_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    resource: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    arguments: JsonObject | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ApprovalRequired(Contract):

@@ -138,6 +138,7 @@ def accept(
     *,
     actor: Access | None = None,
     scheduled_for: datetime | None = None,
+    verified_github: bool = False,
 ) -> TriggerEvent:
     existing = existing_event(db, trigger, key, payload_hash)
     if existing is not None:
@@ -171,7 +172,7 @@ def accept(
         version,
         event,
         trigger=trigger,
-        entry_type=f"{trigger.type}.trigger",
+        entry_type="github.pr_trigger" if verified_github else f"{trigger.type}.trigger",
         system_ingress=actor is None,
     )
     return record(

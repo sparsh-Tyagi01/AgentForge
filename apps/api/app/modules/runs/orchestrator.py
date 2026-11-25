@@ -35,7 +35,6 @@ from app.modules.tools.contracts import ApprovalRequired
 from app.modules.tools.gateway import current_policy, managed_approval
 from app.modules.workflows.registry import REGISTRY, Manifest
 from app.modules.workflows.schemas import CompiledWorkflow
-from app.security.egress import HTTP_READ
 
 DELIVERY_GRACE = timedelta(seconds=30)
 POLL_INTERVAL = timedelta(seconds=2)
@@ -166,7 +165,11 @@ def finish_attempt(
     elif isinstance(result, Failed):
         attempt.status = "FAILED"
         attempt.error_code = result.error.code
-        if result.error.code in UNCERTAIN_ERRORS:
+        if result.error.code in UNCERTAIN_ERRORS or (
+            manifest is not None
+            and manifest.writes
+            and result.error.code == "HTTP_INVALID_RESPONSE"
+        ):
             mark_external_claim(attempt, manifest)
             attempt.external_outcome_unknown = attempt.external_started_at is not None
         due = None
@@ -175,13 +178,13 @@ def finish_attempt(
             and result.error.retryable
             and result.retry_at is not None
             and manifest is not None
-            and manifest.capability in {None, HTTP_READ}
+            and not manifest.writes
             and node.sdk_attempt < manifest.max_attempts
             and attempt.attempt_no < MAX_CLAIMS
             and node.dispatch_count < MAX_DISPATCHES
         ):
             # An approved call spends its exact-action grant even when the provider fails.
-            if manifest.capability != HTTP_READ or managed_approval(db, node) is None:
+            if not manifest.capability or managed_approval(db, node) is None:
                 due = max(
                     result.retry_at,
                     at

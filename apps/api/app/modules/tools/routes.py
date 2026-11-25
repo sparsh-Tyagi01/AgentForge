@@ -86,7 +86,12 @@ def render_approval(row: Approval) -> ApprovalOutput:
             "approver_id": row.approver_id,
             "tool": row.tool,
             "action_hash": row.action_hash,
-            "url": row.arguments_jsonb["url"],
+            "url": row.arguments_jsonb["url"]
+            if row.connection_id is None
+            else f"https://{row.target_jsonb['host']}",
+            "connection_id": row.connection_id,
+            "resource": row.target_jsonb.get("resource"),
+            "arguments": row.arguments_jsonb if row.connection_id is not None else None,
             "status": row.status,
             "expires_at": row.expires_at,
             "consumed_at": row.consumed_at,

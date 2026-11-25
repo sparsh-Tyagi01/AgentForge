@@ -11,8 +11,11 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.core.contracts import Contract
 from app.modules.identity.models import Membership, User
 from app.modules.identity.routes import audit
+from app.modules.integrations.actions.bindings import active_binding
+from app.modules.integrations.actions.contracts import SPECS, Draft, Pull, ResourceBinding
 from app.modules.nodes.contracts import NodeError, NodeFault
 from app.modules.persistence.models import (
     Approval,
@@ -26,7 +29,7 @@ from app.modules.persistence.models import (
 from app.modules.persistence.validation import validate_credential_free
 from app.modules.runs.contracts import RUN_DONE
 from app.modules.tools.contracts import ApprovalRequired, ToolPolicy, ToolProposal
-from app.modules.workflows.registry import REGISTRY, HttpConfig
+from app.modules.workflows.registry import REGISTRY, GitHubConfig, HttpConfig
 from app.modules.workflows.schemas import WorkflowV1
 from app.security.egress import HTTP_READ, HttpAction, host_allowed, https_target
 from app.security.identity import Principal
@@ -75,11 +78,14 @@ def canonical_hash(
     policy_id: UUID | None,
     arguments: JsonObject,
     target: JsonObject,
+    *,
+    tool: str = HTTP_READ,
+    connection_id: UUID | None = None,
 ) -> str:
     return str(
         db.execute(
             text("""SELECT agentforge_tool_action_hash(
-            :org, :run, :node, NULL, :policy, :tool,
+            :org, :run, :node, :connection, :policy, :tool,
             CAST(:target AS jsonb), CAST(:arguments AS jsonb)
         )"""),
             {
@@ -87,7 +93,8 @@ def canonical_hash(
                 "run": node.run_id,
                 "node": node.id,
                 "policy": policy_id,
-                "tool": HTTP_READ,
+                "tool": tool,
+                "connection": connection_id,
                 "target": json.dumps(target, allow_nan=False),
                 "arguments": json.dumps(arguments, allow_nan=False),
             },
@@ -99,6 +106,16 @@ def canonical_hash(
 class HttpPermit:
     organization_id: UUID
     url: str
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderPermit:
+    organization_id: UUID
+    attempt_id: UUID
+    connection_id: UUID
+    tool: str
+    binding: ResourceBinding
+    arguments: Contract
 
 
 @dataclass(slots=True)
@@ -126,6 +143,7 @@ def audit_tool(
     approval: Approval | None = None,
     reason: str | None = None,
     action_hash: str | None = None,
+    tool: str = HTTP_READ,
 ) -> None:
     if run.requested_by is not None:
         audit(
@@ -135,7 +153,7 @@ def audit_tool(
             attempt.id,
             run.organization_id,
             {
-                "tool": HTTP_READ,
+                "tool": tool,
                 "decision": decision,
                 "reason": reason,
                 "run_id": str(run.id),
@@ -157,11 +175,12 @@ def authorize_tool(
     version: WorkflowVersion,
     proposal: object,
     at: datetime,
-) -> HttpPermit | ApprovalRequired | NodeError:
+) -> HttpPermit | ProviderPermit | ApprovalRequired | NodeError:
     """The caller owns the organization and run locks through commit before outbound I/O."""
     policy_id = None
     approval = None
     digest = None
+    tool = HTTP_READ
 
     def deny(reason: str, *, egress: bool = False) -> NodeError:
         audit_tool(
@@ -173,12 +192,14 @@ def authorize_tool(
             approval=approval,
             reason=reason,
             action_hash=digest,
+            tool=tool,
         )
         return NodeError(code="EGRESS_DENIED" if egress else "UNAUTHORIZED", reason_code=reason)
 
     try:
         action = ToolProposal.model_validate(proposal)
-        validate_credential_free(action.arguments.model_dump(mode="json"))
+        tool = action.tool
+        validate_credential_free(action.arguments)
         graph = WorkflowV1.model_validate(version.graph_jsonb)
         spec = next(item for item in graph.nodes if item.id == node.node_id)
     except (ValidationError, ValueError, RecursionError, StopIteration):
@@ -211,32 +232,67 @@ def authorize_tool(
         or manifest.capability != action.tool
     ):
         return deny("TOOL_CONTEXT_DENIED")
+    config = {key: value for key, value in spec.config.items() if key != "input"}
+    target: JsonObject = {
+        "workflow_version_id": str(version.id),
+        "initiator_id": str(run.requested_by),
+    }
+    permit: HttpPermit | ProviderPermit
+    writes = False
     try:
-        pinned = HttpConfig.model_validate(
-            {key: value for key, value in spec.config.items() if key != "input"}
-        )
-    except ValidationError:
+        if tool == HTTP_READ:
+            pinned = HttpConfig.model_validate(config)
+            if action.connection_id is not None or action.arguments != pinned.model_dump():
+                return deny("TOOL_ARGUMENTS_CHANGED")
+            if not host_allowed(settings.http_egress_hosts, run.organization_id, pinned.url):
+                return deny("TOOL_EGRESS_DENIED", egress=True)
+            host = https_target(pinned.url).hostname
+            assert host is not None
+            permit = HttpPermit(run.organization_id, pinned.url)
+        else:
+            spec_action = SPECS[tool]
+            connection_id = UUID(GitHubConfig.model_validate(config).connection_id)
+            if action.connection_id != connection_id or node.resolved_inputs is None:
+                return deny("TOOL_CONTEXT_DENIED")
+            args = spec_action.arguments.model_validate(action.arguments)
+            if args != spec_action.arguments.model_validate(node.resolved_inputs.get("input")):
+                return deny("TOOL_ARGUMENTS_CHANGED")
+            binding = active_binding(
+                db,
+                run.organization_id,
+                connection_id,
+                (spec_action.scope,),
+                spec_action.provider,
+                settings.vault_namespace,
+            )
+            if binding is None or isinstance(args, Pull) and args.repository != binding.resource:
+                return deny("TOOL_RESOURCE_DENIED")
+            if isinstance(args, Draft) and args.to.rsplit("@", 1)[1] != binding.recipient_domain:
+                return deny("TOOL_RESOURCE_DENIED")
+            host = spec_action.host
+            writes = spec_action.write
+            target["resource"] = binding.resource
+            permit = ProviderPermit(
+                run.organization_id, attempt.id, connection_id, tool, binding, args
+            )
+    except (ValidationError, ValueError):
         return deny("INVALID_TOOL_REQUEST")
-    if action.arguments != pinned:
-        return deny("TOOL_ARGUMENTS_CHANGED")
-    if not host_allowed(settings.http_egress_hosts, run.organization_id, pinned.url):
-        return deny("TOOL_EGRESS_DENIED", egress=True)
     try:
         policy_row, policy = current_policy(db, run.organization_id)
     except ValidationError:
         return deny("TOOL_POLICY_UNAVAILABLE")
     policy_id = policy_row.id if policy_row else None
-    host = https_target(pinned.url).hostname
-    assert host is not None
     decision = policy.hosts.get(host, policy.default)
     approval = managed_approval(db, node)
-    arguments: JsonObject = {"url": pinned.url}
-    target: JsonObject = {
-        "host": host,
-        "workflow_version_id": str(version.id),
-        "initiator_id": str(run.requested_by),
-    }
-    digest = canonical_hash(db, node, policy_id, arguments, target)
+    target["host"] = host
+    arguments = action.arguments
+    digest = canonical_hash(
+        db, node, policy_id, arguments, target, tool=tool, connection_id=action.connection_id
+    )
+    if writes and decision != "DENY":
+        if policy_id is None:
+            return deny("TOOL_POLICY_REQUIRED")
+        decision = "REQUIRE_APPROVAL"
     if decision == "DENY":
         return deny("TOOL_POLICY_DENIED")
     used = db.scalar(
@@ -261,7 +317,8 @@ def authorize_tool(
                 node_run_id=node.id,
                 initiator_id=run.requested_by,
                 policy_version_id=policy_id,
-                tool=HTTP_READ,
+                tool=tool,
+                connection_id=action.connection_id,
                 target_jsonb=target,
                 arguments_jsonb=arguments,
                 action_hash=digest,
@@ -287,6 +344,7 @@ def authorize_tool(
                 policy_id=policy_id,
                 approval=approval,
                 action_hash=digest,
+                tool=tool,
             )
             return ApprovalRequired()
         if (
@@ -307,5 +365,6 @@ def authorize_tool(
         policy_id=policy_id,
         approval=approval,
         action_hash=digest,
+        tool=tool,
     )
-    return HttpPermit(run.organization_id, pinned.url)
+    return permit

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.modules.identity.models import Organization
+from app.modules.integrations.actions.contracts import SPECS
 from app.modules.lifecycle.service import tenant_context
 from app.modules.nodes.contracts import (
     Completed,
@@ -43,10 +44,12 @@ from app.modules.tools.gateway import (
     ADMIN_ROLES,
     AuthorizedHttpAction,
     HttpPermit,
+    ProviderPermit,
     authorize_tool,
     role_for,
 )
-from app.modules.workflows.registry import REGISTRY
+from app.modules.tools.provider_executor import ProviderExecutor
+from app.modules.workflows.registry import GITHUB_INGRESS, REGISTRY
 from app.modules.workflows.schemas import WorkflowV1
 from app.security.egress import HTTP_READ, PolicyHttpAction
 
@@ -60,7 +63,7 @@ class Claim:
     rejection: ErrorCode | NodeError | None
     correlation_id: UUID
     workflow_version_id: UUID
-    permit: HttpPermit | None = None
+    permit: HttpPermit | ProviderPermit | None = None
     approval_required: bool = False
 
 
@@ -78,7 +81,9 @@ def claim(
             WorkflowRun.id == message.run_id,
         )
     )
-    if isinstance(capabilities, list) and HTTP_READ in capabilities:
+    if isinstance(capabilities, list) and any(
+        cap == HTTP_READ or cap in SPECS for cap in capabilities
+    ):
         # Tool runs share the API's lock order: organization before run before approval.
         # Deterministic runs keep the existing independent claim path.
         db.scalar(
@@ -157,7 +162,7 @@ def claim(
     permit = None
     approval_required = False
     if (
-        manifest.capability == HTTP_READ
+        manifest.capability in {HTTP_READ, *SPECS}
         and settings is not None
         and node.resolved_inputs is not None
     ):
@@ -171,13 +176,16 @@ def claim(
             {
                 "run_id": run.id,
                 "node_id": node.node_id,
-                "arguments": config,
-                "tool": HTTP_READ,
+                "arguments": config
+                if manifest.capability == HTTP_READ
+                else node.resolved_inputs.get("input"),
+                "connection_id": config.get("connection_id"),
+                "tool": manifest.capability,
                 "idempotency_key": attempt.id.hex,
             },
             at,
         )
-        if isinstance(decision, HttpPermit):
+        if isinstance(decision, (HttpPermit, ProviderPermit)):
             permit = decision
         elif isinstance(decision, ApprovalRequired):
             # Commit the approval and the waiting result together. A crash after
@@ -187,7 +195,7 @@ def claim(
             approval_required = True
         else:
             rejection = decision
-    elif not allowed or manifest.capability:
+    elif not allowed or manifest.capability and (spec.type, spec.version) != GITHUB_INGRESS:
         rejection = "UNAUTHORIZED"
     elif node.resolved_inputs is None:
         rejection = "INVALID_INPUT"
@@ -295,7 +303,10 @@ async def execute_with_heartbeat(
             http_action=AuthorizedHttpAction(
                 claimed.permit, PolicyHttpAction(settings.http_egress_hosts)
             )
-            if claimed.permit is not None
+            if isinstance(claimed.permit, HttpPermit)
+            else None,
+            provider_action=ProviderExecutor(claimed.permit, settings)
+            if isinstance(claimed.permit, ProviderPermit)
             else None,
         ).execute(claimed.node_type, claimed.version, claimed.config, claimed.context)
     )

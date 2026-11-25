@@ -33,6 +33,10 @@ class DeterministicExecutor:
         return self.operation(config, ctx, now)
 
 
+def deny(config: Contract, ctx: NodeContext, now: datetime) -> Completed:
+    raise NodeFault("UNAUTHORIZED")
+
+
 def manual(config: Contract, ctx: NodeContext, now: datetime) -> Completed:
     return Completed(outputs={"event": ctx.inputs["event"]})
 

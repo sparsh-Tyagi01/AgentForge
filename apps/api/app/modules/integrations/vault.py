@@ -10,6 +10,8 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import ValidationError
 
+from app.modules.integrations.actions.bindings import credential_name
+from app.modules.integrations.actions.contracts import ActionCredential
 from app.modules.integrations.provider import Credential
 
 
@@ -75,6 +77,23 @@ class CredentialVault:
             if result.get("VersionId") != version.hex or not isinstance(secret, str):
                 raise VaultUnavailable
             return Credential.model_validate_json(secret)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+                raise MissingCredential from None
+            raise VaultUnavailable from None
+        except (BotoCoreError, ValidationError):
+            raise VaultUnavailable from None
+
+    def read_action(self, organization_id: UUID, connection_id: UUID) -> ActionCredential:
+        try:
+            result = self.client.get_secret_value(
+                SecretId=credential_name(self.namespace, organization_id, connection_id),
+                VersionStage="AWSCURRENT",
+            )
+            secret = result.get("SecretString")
+            if not isinstance(secret, str):
+                raise VaultUnavailable
+            return ActionCredential.model_validate_json(secret)
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
                 raise MissingCredential from None

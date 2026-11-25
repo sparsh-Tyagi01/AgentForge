@@ -28,7 +28,15 @@ from app.modules.nodes.contracts import (
     Waiting,
 )
 from app.modules.persistence.validation import validate_credential_free
-from app.modules.workflows.registry import INGRESS_TYPES, MANUAL_INGRESS, REGISTRY, Manifest, Port
+from app.modules.workflows.registry import (
+    GITHUB_INGRESS,
+    INGRESS_TYPES,
+    MANUAL_INGRESS,
+    PROVIDER_NODE_TYPES,
+    REGISTRY,
+    Manifest,
+    Port,
+)
 from app.modules.workflows.schemas import MAX_FAN_IN, Outcome, PortType
 from app.security.egress import HttpAction
 
@@ -37,6 +45,7 @@ MAX_VALUE_BYTES = 64 * 1024
 EXECUTORS = MappingProxyType(
     {
         **{(kind, "1"): builtins.manual for kind in INGRESS_TYPES},
+        GITHUB_INGRESS: builtins.manual,
         ("data.constant", "1"): builtins.constant,
         ("data.transform", "1"): builtins.transform,
         ("data.boolean_field", "1"): builtins.field(bool),
@@ -108,7 +117,7 @@ def definition(manifest: Manifest, executor: NodeExecutor) -> NodeDefinition:
         for outcome in dict.fromkeys(port.outcome for port in manifest.outputs)
     }
     inputs = manifest.inputs
-    if manifest.type in INGRESS_TYPES:
+    if manifest.type in INGRESS_TYPES or (manifest.type, manifest.version) == GITHUB_INGRESS:
         # The trusted trigger ingress supplies this object, not a graph edge.
         inputs = MANUAL_INGRESS
     return NodeDefinition(
@@ -123,6 +132,7 @@ class NodeRuntime:
         *,
         clock: Callable[[], datetime] = utc_now,
         http_action: HttpAction | None = None,
+        provider_action: NodeExecutor | None = None,
     ) -> None:
         definitions = {
             key: definition(REGISTRY[key], builtins.DeterministicExecutor(operation))
@@ -130,6 +140,10 @@ class NodeRuntime:
         }
         key = ("http.request", "1")
         definitions[key] = definition(REGISTRY[key], builtins.HttpExecutor(http_action))
+        for key in PROVIDER_NODE_TYPES.values():
+            definitions[key] = definition(
+                REGISTRY[key], provider_action or builtins.DeterministicExecutor(builtins.deny)
+            )
         self.registry = MappingProxyType(definitions)
         self._clock = clock
 

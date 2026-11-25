@@ -100,4 +100,4 @@ Stage 12 adds tenant-scoped Gmail OAuth connections and AWS Secrets Manager cred
 
 Stage 13 routes outbound workflow reads through a tenant policy gateway and supports durable, single-use approvals. See the [tool governance API](docs/api/tool-governance.md), [deployment runbook](docs/operations/tool-gateway.md), and [delivery report](docs/operations/stage13-delivery.md).
 
-Stage 14 adds resource-bound GitHub, Telegram, Gmail, Slack, and Google Sheets actions. See the [provider actions API](docs/api/provider-actions.md) and [deployment runbook](docs/operations/provider-actions.md).
+Stage 14 adds resource-bound GitHub, Telegram, Gmail, Slack, and Google Sheets actions. See the [provider actions API](docs/api/provider-actions.md), [deployment runbook](docs/operations/provider-actions.md), and [delivery report](docs/operations/stage14-delivery.md).

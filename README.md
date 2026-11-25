@@ -102,4 +102,4 @@ Stage 13 routes outbound workflow reads through a tenant policy gateway and supp
 
 Stage 14 adds resource-bound GitHub, Telegram, Gmail, Slack, and Google Sheets actions. See the [provider actions API](docs/api/provider-actions.md), [deployment runbook](docs/operations/provider-actions.md), and [delivery report](docs/operations/stage14-delivery.md).
 
-Stage 15 adds bounded summarization, classification and extraction through LiteLLM. See the [inference API](docs/api/inference.md) and [deployment runbook](docs/operations/inference.md).
+Stage 15 adds bounded summarization, classification and extraction through LiteLLM. See the [inference API](docs/api/inference.md), [deployment runbook](docs/operations/inference.md), and [delivery report](docs/operations/stage15-delivery.md).

@@ -102,6 +102,23 @@ test("preserves local changes on conflicting and unavailable autosaves", async (
   await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
 });
 
+test("lists inference nodes and saves an added summarizer", async ({ page }) => {
+  await create(page, "Inference palette");
+  const palette = page.getByRole("complementary", { name: "Node palette" });
+  await palette.getByRole("textbox", { name: "Search nodes" }).fill("llm");
+  const inference = palette.getByRole("region", { name: "LLM" });
+  await expect(inference.getByRole("button")).toHaveText(["Summarize", "Classify", "Extract"]);
+  await inference.getByRole("button", { name: "Add Summarize" }).click();
+  await page.getByLabel("Model", { exact: true }).fill("gemini-flash-lite-v1");
+  const draftPath = `/api/v1/organizations/${fixture().organization}/workflows/${new URL(page.url()).pathname.split("/")[2]}`;
+  await expect.poll(async () => (await (await page.request.get(draftPath)).json()).draft.nodes)
+    .toContainEqual(expect.objectContaining({
+      type: "llm.summarize", version: "1", config: { model: "gemini-flash-lite-v1" },
+    }));
+  await page.reload();
+  await expect(page.getByRole("group", { name: /^Summarize, / })).toBeVisible();
+});
+
 test("viewer and server permissions agree and editor passes accessibility checks", async ({ page, browser }) => {
   await create(page, "Access review");
   const desktop = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
@@ -140,6 +157,7 @@ test("viewer and server permissions agree and editor passes accessibility checks
     await expect(viewer.getByText("Read only", { exact: true })).toBeVisible();
     await expect(viewer.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
     await expect(viewer.getByRole("button", { name: "Add Delay" })).toBeDisabled();
+    await expect(viewer.getByRole("button", { name: "Add Summarize" })).toHaveCount(0);
     const identity = await (await viewer.request.get("/api/v1/auth/me")).json();
     const path = `/api/v1/organizations/${fixture().organization}/workflows/${new URL(viewer.url()).pathname.split("/")[2]}`;
     const result = await viewer.request.patch(path, { headers: { Origin: origin, "X-CSRF-Token": identity.csrf_token },

@@ -271,7 +271,8 @@ export function Editor({ org, workflow, draft, session, catalog, canEdit, canPub
 }
 
 const categories = [
-  ["trigger", "Triggers"], ["data", "Data"], ["logic", "Logic"], ["http", "Actions"], ["control", "Control"],
+  ["trigger", "Triggers"], ["data", "Data"], ["logic", "Logic"], ["llm", "LLM"],
+  ["http", "Actions"], ["control", "Control"],
 ];
 
 function Palette({ catalog, canAddExternal, editing, add, error }: {

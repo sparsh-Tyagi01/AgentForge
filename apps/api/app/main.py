@@ -19,8 +19,10 @@ from app.core.dependencies import DependencyProbe, InfrastructureProbe
 from app.core.logging import configure_logging
 from app.modules.debugger.routes import router as debugger_router
 from app.modules.debugger.stream import StreamBudget
+from app.modules.generation.routes import router as generation_router
 from app.modules.identity.oidc import OIDCClient
 from app.modules.identity.routes import router as identity_router
+from app.modules.inference.client import InferenceProvider
 from app.modules.inference.routes import router as inference_router
 from app.modules.integrations.actions.routes import router as provider_actions_router
 from app.modules.integrations.routes import router as integration_router
@@ -43,6 +45,7 @@ def create_app(
     oidc_client: OIDCClient | None = None,
     integration_transport: httpx.BaseTransport | None = None,
     credential_vault: CredentialVault | None = None,
+    generation_provider: InferenceProvider | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -79,6 +82,7 @@ def create_app(
     application.state.oidc_client = oidc_client
     application.state.integration_transport = integration_transport
     application.state.credential_vault = credential_vault
+    application.state.generation_provider = generation_provider
     application.state.debugger_budget = StreamBudget()
 
     @application.exception_handler(IntegrityError)
@@ -151,6 +155,7 @@ def create_app(
     application.include_router(debugger_router, prefix="/api/v1")
     application.include_router(integration_router, prefix="/api/v1")
     application.include_router(tools_router, prefix="/api/v1")
+    application.include_router(generation_router, prefix="/api/v1")
     application.include_router(inference_router, prefix="/api/v1")
     application.include_router(provider_actions_router, prefix="/api/v1")
     return application

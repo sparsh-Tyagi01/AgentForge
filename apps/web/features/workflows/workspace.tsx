@@ -7,6 +7,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { api, ApiError, uuid, type Session } from "./api";
 import { Editor } from "./editor";
 import { Icon } from "./icons";
+import { GenerateDraft } from "./generate-draft";
 import { newDraft, readGraph } from "./graph";
 import { Versions } from "./versions";
 
@@ -76,7 +77,7 @@ function Organizations({ session, requested, workflowId, mode, version }: {
     if (!org) return <NewOrganization session={session} />;
     if (context.error) return <Alert error={context.error} retry={() => void context.refetch()} />;
     if (!context.data) return <p className="loading" role="status">Loading workspace…</p>;
-    if (!workflowId) return <WorkflowList key={org} org={org} session={session} canEdit={editable} />;
+    if (!workflowId) return <WorkflowList key={org} org={org} session={session} canEdit={editable} canGenerate={releasable} />;
     if (!uuid.test(workflowId)) return <Alert error={new ApiError(404)} />;
     if (workflow.error) return <Alert error={workflow.error} retry={() => void workflow.refetch()} />;
     if (!workflow.data) return <p className="loading" role="status">Loading workflow…</p>;
@@ -124,7 +125,9 @@ function NewOrganization({ session }: { session: Session }) {
   </section>;
 }
 
-function WorkflowList({ org, session, canEdit }: { org: string; session: Session; canEdit: boolean }) {
+function WorkflowList({ org, session, canEdit, canGenerate }: {
+  org: string; session: Session; canEdit: boolean; canGenerate: boolean;
+}) {
   const router = useRouter();
   const query = useQueryClient();
   const [name, setName] = useState("");
@@ -166,6 +169,7 @@ function WorkflowList({ org, session, canEdit }: { org: string; session: Session
       <button className="button primary" disabled={busy || !name.trim()}>{busy ? "Creating…" : "Create workflow"}</button>
     </form>}
     {error != null && <Alert error={error} />}
+    {canGenerate && <GenerateDraft organization={org} session={session} />}
     {list.isPending && <p role="status">Loading workflows…</p>}
     {list.error && <Alert error={list.error} retry={() => void list.refetch()} />}
     {list.data && items.length === 0 && <section className="empty">

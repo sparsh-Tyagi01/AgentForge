@@ -119,6 +119,22 @@ test("lists inference nodes and saves an added summarizer", async ({ page }) => 
   await expect(page.getByRole("group", { name: /^Summarize, / })).toBeVisible();
 });
 
+test("reviews missing requirements and opens an editable generated draft", async ({ page }) => {
+  await signIn(page);
+  await page.getByRole("button", { name: "Generate from description" }).click();
+  await page.getByLabel("Workflow description").fill("Send the result to a destination.");
+  await page.getByRole("button", { name: "Generate draft" }).click();
+  await expect(page.getByRole("heading", { name: "More information needed" })).toBeVisible();
+  await expect(page.getByText("Choose and verify the destination in the editor.")).toBeVisible();
+  await page.getByLabel("Workflow description").fill("Read the text field in the manual event.");
+  await page.getByRole("button", { name: "Generate draft" }).click();
+  await expect(page.getByRole("heading", { name: "Draft ready for review" })).toBeVisible();
+  await expect(page.getByText(/This draft requests no external capabilities/)).toBeVisible();
+  await page.getByRole("link", { name: "Open generated draft" }).click();
+  await expect(page.getByRole("group", { name: "Text field, text", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeEnabled();
+});
+
 test("viewer and server permissions agree and editor passes accessibility checks", async ({ page, browser }) => {
   await create(page, "Access review");
   const desktop = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();

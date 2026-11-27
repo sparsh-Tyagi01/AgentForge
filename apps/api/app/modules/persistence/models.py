@@ -975,10 +975,37 @@ class RetentionPolicy(Base):
     updated_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
 
 
+class WorkflowGeneration(TenantEntity, Base):
+    __tablename__ = "workflow_generations"
+    __table_args__ = tenant_args(
+        "workflow_generations",
+        tenant_fk("workflows", "workflow_id", delete="SET NULL (workflow_id)"),
+        UniqueConstraint("organization_id", "actor_id", "key", name="uq_workflow_generation_key"),
+        CheckConstraint(
+            "reserved_picos > 0 AND (charged_picos IS NULL OR charged_picos >= 0) AND "
+            "(charged_picos IS NULL) = (result IS NULL) AND "
+            "(result IS NOT NULL OR workflow_id IS NULL)",
+            name="ck_workflow_generation_settlement",
+        ),
+    )
+    actor_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    key: Mapped[str] = mapped_column(String(128))
+    request_digest: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(64))
+    reserved_picos: Mapped[int] = mapped_column(BigInteger)
+    charged_picos: Mapped[int | None] = mapped_column(BigInteger)
+    quarantined: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    workflow_id: Mapped[UUID | None] = mapped_column(Uuid)
+    result: Mapped[JsonObject | None] = mapped_column(
+        JSON(none_as_null=True).with_variant(JSONB(none_as_null=True), "postgresql")
+    )
+
+
 # Explicit registry for migrations, RLS and maintenance; identity audit remains the Stage 02 table.
 TENANT_TABLES = (
     Workflow,
     WorkflowVersion,
+    WorkflowGeneration,
     Connection,
     IntegrationAuthorization,
     Trigger,

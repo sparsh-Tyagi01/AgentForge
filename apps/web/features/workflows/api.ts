@@ -13,6 +13,7 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | { [key:
 export type Release = Schema<"VersionDetail">;
 export type Session = Schema<"SessionOutput">;
 export type Run = Schema<"RunDetail">;
+export type Generation = Schema<"GenerationResult">;
 
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -57,7 +58,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, {
-      ...init, credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(15000),
+      ...init, credentials: "same-origin", cache: "no-store", signal: init?.signal ?? AbortSignal.timeout(15000),
       headers: { Accept: "application/json", ...init?.headers },
     });
   } catch {
@@ -92,6 +93,11 @@ export const api = {
   organizations: (offset = 0) => request<Schema<"OrganizationOutput">[]>(`/organizations?limit=100&offset=${offset}`),
   newOrganization: (name: string, csrf: string, key: string) => request<Schema<"OrganizationOutput">>(
     "/organizations", write("POST", csrf, { name }, key)),
+  generationModels: (organization: string) => request<string[]>(`${org(organization)}/workflow-generations/models`),
+  generate: (organization: string, prompt: string, model: string, csrf: string, key: string) =>
+    request<Generation>(`${org(organization)}/workflow-generations`, {
+      ...write("POST", csrf, { prompt, model }, key), signal: AbortSignal.timeout(30000),
+    }),
   context: (organization: string) => request<Schema<"WorkflowEditorContext">>(`${workflows(organization)}/editor-context`),
   workflows: (organization: string, offset = 0) => request<Schema<"WorkflowPage">>(
     `${workflows(organization)}?offset=${offset}`),

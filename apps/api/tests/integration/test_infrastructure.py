@@ -42,7 +42,7 @@ def test_migration_upgrade_downgrade_and_reupgrade(migration_database):
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == "0013_inference_budget"
+            == "0014_workflow_generation"
         )
 
 

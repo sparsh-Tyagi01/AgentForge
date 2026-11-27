@@ -95,6 +95,22 @@ class Settings(BaseSettings):
     inference_tenants: dict[UUID, TenantBudget] = Field(default_factory=dict)
     litellm_keys: dict[UUID, SecretStr] = Field(default_factory=dict)
 
+    generation_keys: dict[UUID, SecretStr] = Field(default_factory=dict)
+    generation_requests_per_day: int = Field(default=12, ge=1, le=1000)
+    generation_spend_microusd_per_day: int = Field(default=100_000, ge=1, le=100_000_000)
+
+    @model_validator(mode="after")
+    def generation_configuration(self) -> "Settings":
+        values = {key.get_secret_value() for key in self.generation_keys.values()}
+        if (
+            len(values) != len(self.generation_keys)
+            or not self.generation_keys.keys() <= self.inference_tenants.keys()
+            or values.intersection(key.get_secret_value() for key in self.litellm_keys.values())
+            or any(not fullmatch(r"[!-~]{12,512}", value) for value in values)
+        ):
+            raise ValueError("Invalid generation key configuration")
+        return self
+
     @model_validator(mode="after")
     def inference_configuration(self) -> "Settings":
         if self.litellm_origin:

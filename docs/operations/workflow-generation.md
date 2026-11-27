@@ -1,0 +1,15 @@
+# Configure workflow generation
+
+1. Apply Alembic revision **0014_workflow_generation**, then deploy the API and web. Grant the API role SELECT, INSERT and UPDATE on workflow_generations with forced row security.
+2. Use the existing trusted HTTPS LiteLLM origin, model registry and organization model assignment. Configure a model with native JSON schema responses. Start with an input cap of 8,192 tokens and at least 512 output tokens. Test your chosen model against representative graphs.
+3. Issue a separate model-scoped LiteLLM virtual key per organization and inject **AGENTFORGE_GENERATION_KEYS** as an API-only JSON map by organization UUID. Limit these keys to the configured aliases and chat-completion access at the proxy. Disable provider retries and prompt logging. The API needs network access to LiteLLM and must trust its TLS certificate. With the local Caddy setup, mount the local CA bundle at the API container's certifi path in addition to the existing worker mount.
+4. Set **AGENTFORGE_GENERATION_REQUESTS_PER_DAY** and **AGENTFORGE_GENERATION_SPEND_MICROUSD_PER_DAY**. The per-organization defaults are 12 requests and USD 0.10 per UTC day. Generation uses a separate budget from workflow inference. PostgreSQL reserves both possible calls before dispatch and releases the difference once usage is known. It retains the full hold when usage is uncertain. A provider metering overrun quarantines the affected organization and model ID for generation. Correct the upstream configuration and register a new versioned model ID to restore service.
+5. As an organization owner or admin, open Workflows and select **Generate from description**. Use approved sample text and confirm that **Open generated draft** leads to the standard editor.
+
+Each organization can have one generation in progress. Each request allows up to two model calls of eight seconds each, 12 nodes, 24 edges and 3,000 characters of goal text. Generation supports manual triggers, deterministic data, logic and control nodes, and inference using the selected organization model. Connection-backed nodes, HTTP destinations and automatic triggers require explicit manual configuration. Keep secrets and personal data out of prompts.
+
+Provenance includes the model and prompt version, a keyed prompt fingerprint, the original validated graph and its hash, attempt diagnostics and charges. Common reference types are redacted before dispatch, and raw prompts and rejected proposals are transient. Provenance is durable for operator review.
+
+## Rollback
+
+Clear generation keys and allow in-flight work to finish or become stale before rolling the app back. For an unused schema, run **alembic -c apps/api/alembic.ini downgrade 0013_inference_budget**. The migration refuses a downgrade once provenance exists. Keep the additive schema in place when deploying the previous application version on a used database. For full schema rollback, restore a verified pre-Stage-16 backup in a separate environment and reconcile generated drafts and charges before cutover.

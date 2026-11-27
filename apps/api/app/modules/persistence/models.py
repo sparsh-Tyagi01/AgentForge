@@ -818,7 +818,7 @@ class InferenceCall(TenantEntity, Base):
         Index("ix_inference_model", "organization_id", "model", "created_at"),
         CheckConstraint(
             "status IN ('RESERVED','REPORTED','UNCERTAIN') AND "
-            "task IN ('summarize','classify','extract') AND prompt_version >= 1",
+            "task IN ('summarize','classify','extract','agent') AND prompt_version >= 1",
             name="ck_inference_binding",
         ),
         CheckConstraint(
@@ -1001,6 +1001,24 @@ class WorkflowGeneration(TenantEntity, Base):
     )
 
 
+class AgentCheckpoint(TenantEntity, Base):
+    __tablename__ = "agent_checkpoints"
+    __table_args__ = tenant_args(
+        "agent_checkpoints",
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "id"],
+            ["node_runs.organization_id", "node_runs.run_id", "node_runs.id"],
+            ondelete="CASCADE",
+            name="fk_agent_checkpoint_node",
+        ),
+        json_object("state_jsonb", limit=8192),
+        CheckConstraint("revision BETWEEN 1 AND 5", name="ck_agent_checkpoint_revision"),
+    )
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    revision: Mapped[int] = mapped_column(Integer)
+    state_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE)
+
+
 # Explicit registry for migrations, RLS and maintenance; identity audit remains the Stage 02 table.
 TENANT_TABLES = (
     Workflow,
@@ -1024,6 +1042,7 @@ TENANT_TABLES = (
     EvaluationResult,
     UsageEvent,
     InferenceCall,
+    AgentCheckpoint,
     OutboxEvent,
     IdempotencyRecord,
     RetentionPolicy,

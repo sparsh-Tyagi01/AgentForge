@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import Field, JsonValue, StringConstraints, field_validator
 
 from app.core.contracts import Contract
+from app.modules.agents.contracts import AGENT_CAPABILITY, AGENT_NODE, AGENT_SECONDS, AgentConfig
 from app.modules.inference.contracts import CONFIGS, INFERENCE_CAPABILITY, NODE_TASKS
 from app.modules.integrations.actions.contracts import SPECS
 from app.modules.workflows.schemas import REFERENCE_PATTERN, Outcome, PortType
@@ -120,6 +121,15 @@ PROVIDER_NODE_TYPES = {
     **{tool: (tool, "1") for tool in SPECS if not tool.startswith("github.")},
 }
 MANIFESTS = (
+    Manifest(
+        AGENT_NODE,
+        AgentConfig,
+        (Port("input", "string"),),
+        (Port("output", "object"), ERROR),
+        capability=AGENT_CAPABILITY,
+        timeout_seconds=AGENT_SECONDS,
+        writes=True,
+    ),
     *(
         Manifest(
             node_type,

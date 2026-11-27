@@ -10,6 +10,7 @@ from typing import cast
 
 from pydantic import ValidationError
 
+from app.modules.agents.contracts import AgentConfig
 from app.modules.inference.contracts import InferenceConfig
 from app.modules.persistence.validation import CredentialMaterialError, validate_credential_free
 from app.modules.workflows.registry import (
@@ -138,7 +139,18 @@ def compile_workflow(graph: WorkflowV1, *, allow: CapabilityCheck) -> Compilatio
                     "Configuration does not match the node manifest",
                 )
             continue
-        if manifest.capability:
+        if isinstance(parsed, AgentConfig):
+            if not allow(manifest, parsed.model):
+                issue("unauthorized_node", path + "/config/model", "Agent model is unavailable")
+            for agent_tool in parsed.tools.values():
+                if not allow(manifest, f"{agent_tool.action}|{agent_tool.connection_id}"):
+                    issue(
+                        "unauthorized_node",
+                        path + "/config/tools",
+                        "Agent tool binding is unavailable",
+                    )
+                    break
+        elif manifest.capability:
             if isinstance(parsed, HttpConfig):
                 authorization_field = "url"
             elif isinstance(parsed, InferenceConfig):

@@ -1,6 +1,59 @@
 {
   "components": {
     "schemas": {
+      "AgentProgress": {
+        "additionalProperties": false,
+        "properties": {
+          "node_run_id": {
+            "format": "uuid",
+            "title": "Node Run Id",
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "model_pending",
+              "decided",
+              "approval",
+              "dispatched",
+              "done"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "steps": {
+            "title": "Steps",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToolEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "node_run_id",
+          "revision",
+          "phase",
+          "steps",
+          "tokens",
+          "tool"
+        ],
+        "title": "AgentProgress",
+        "type": "object"
+      },
       "ApprovalOutput": {
         "additionalProperties": false,
         "properties": {
@@ -547,13 +600,21 @@
             "type": "string"
           },
           "task": {
-            "enum": [
-              "summarize",
-              "classify",
-              "extract"
+            "anyOf": [
+              {
+                "enum": [
+                  "summarize",
+                  "classify",
+                  "extract"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "agent",
+                "type": "string"
+              }
             ],
-            "title": "Task",
-            "type": "string"
+            "title": "Task"
           }
         },
         "required": [
@@ -3244,6 +3305,42 @@
           "terminal"
         ],
         "title": "TimelinePage",
+        "type": "object"
+      },
+      "ToolEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "github.pull_requests.read",
+              "github.pull_requests.comment",
+              "telegram.send_message",
+              "gmail.read_message",
+              "gmail.create_draft",
+              "slack.post_message",
+              "sheets.read_values",
+              "sheets.append_values"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "attempt_id": {
+            "format": "uuid",
+            "title": "Attempt Id",
+            "type": "string"
+          },
+          "result_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Result Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "result_sha256",
+          "attempt_id"
+        ],
+        "title": "ToolEvidence",
         "type": "object"
       },
       "ToolPolicy": {
@@ -8570,6 +8667,137 @@
         "summary": "Read",
         "tags": [
           "runs"
+        ]
+      }
+    },
+    "/api/v1/organizations/{organization_id}/runs/{run_id}/agents/{node_run_id}": {
+      "get": {
+        "operationId": "readAgentProgress",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "node_run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Node Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentProgress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Progress",
+        "tags": [
+          "agents"
         ]
       }
     },

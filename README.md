@@ -105,3 +105,5 @@ Stage 14 adds resource-bound GitHub, Telegram, Gmail, Slack, and Google Sheets a
 Stage 15 adds bounded summarization, classification and extraction through LiteLLM. See the [inference API](docs/api/inference.md), [deployment runbook](docs/operations/inference.md), and [delivery report](docs/operations/stage15-delivery.md).
 
 Stage 16 converts a natural-language description into an editable workflow draft. See the [generation API](docs/api/workflow-generation.md), [deployment and rollback runbook](docs/operations/workflow-generation.md), and [architecture decision](docs/architecture/adr/0010-workflow-generation.md).
+
+Stage 17 adds a bounded LangGraph agent node with tool approval and PostgreSQL checkpoints. See the [agent API](docs/api/agents.md), [operations and rollback](docs/operations/agent-runtime.md), and [architecture decision](docs/architecture/adr/0011-bounded-agent-runtime.md).

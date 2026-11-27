@@ -11,6 +11,7 @@ from sqlalchemy import select
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import Settings
+from app.modules.agents.contracts import AGENT_CAPABILITY
 from app.modules.identity.schemas import Role
 from app.modules.inference.accounting import model_for
 from app.modules.inference.contracts import INFERENCE_CAPABILITY
@@ -172,6 +173,25 @@ def compile_for_actor(
             return host_allowed(settings.http_egress_hosts, organization_id, connection_id)
         if manifest.capability == INFERENCE_CAPABILITY:
             return model_for(settings, organization_id, connection_id) is not None
+        if manifest.capability == AGENT_CAPABILITY:
+            if "|" not in connection_id:
+                return model_for(settings, organization_id, connection_id) is not None
+            action, binding_id = connection_id.split("|", 1)
+            spec = SPECS.get(action)
+            if spec is None:
+                return False
+            tenant_context(db, organization_id)
+            return (
+                active_binding(
+                    db,
+                    organization_id,
+                    UUID(binding_id),
+                    (spec.scope,),
+                    spec.provider,
+                    settings.vault_namespace,
+                )
+                is not None
+            )
         if manifest.provider is None:
             return False
         key = (connection_id, manifest.provider, manifest.scopes, manifest.executable)

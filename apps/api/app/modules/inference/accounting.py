@@ -14,7 +14,7 @@ from app.core.config import Settings
 from app.modules.identity.models import Organization
 from app.modules.identity.routes import audit
 from app.modules.inference.client import Meter
-from app.modules.inference.contracts import InferenceConfig, Model, Outcome, Task
+from app.modules.inference.contracts import InferenceConfig, InferenceTask, Model, Outcome, Task
 from app.modules.inference.prompts import Prompt, prepare
 from app.modules.nodes.contracts import JsonObject, NodeError
 from app.modules.persistence.models import InferenceCall, NodeAttempt, UsageEvent, WorkflowRun
@@ -31,7 +31,7 @@ class Permit:
     organization_id: UUID
     model_id: str
     model: Model
-    task: Task
+    task: InferenceTask
     prompt: Prompt
     prompt_version: int
 
@@ -138,14 +138,41 @@ def reserve(
         prompt = prepare(task, choice, source)
     except (ValidationError, ValueError, KeyError, RecursionError):
         return NodeError(code="INVALID_INPUT", reason_code="LLM_INPUT")
+    return reserve_prompt(
+        db,
+        settings,
+        run,
+        attempt,
+        task,
+        choice.model,
+        prompt,
+        at,
+        prompt_version=choice.prompt_version,
+    )
+
+
+def reserve_prompt(
+    db: Session,
+    settings: Settings,
+    run: WorkflowRun,
+    attempt: NodeAttempt,
+    task: InferenceTask,
+    model_id: str,
+    prompt: Prompt,
+    at: datetime,
+    *,
+    prompt_version: int = 1,
+    mark_external: bool = True,
+) -> Permit | NodeError:
+    """Share Stage 15 accounting across all worker-side model calls."""
     org = run.organization_id
-    model = model_for(settings, org, choice.model)
+    model = model_for(settings, org, model_id)
     key = settings.litellm_keys.get(org)
     if model is None or key is None:
         return NodeError(code="UNAUTHORIZED", reason_code="LLM_MODEL_DENIED")
     if prompt.estimated_tokens() > model.max_input_tokens:
         return NodeError(code="INVALID_INPUT", reason_code="LLM_CONTEXT_LIMIT")
-    if circuit_open(db, org, choice.model, at):
+    if circuit_open(db, org, model_id, at):
         return NodeError(code="HTTP_UNAVAILABLE", reason_code="LLM_CIRCUIT_OPEN")
     budget = settings.inference_tenants[org]
     midnight = at.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -181,9 +208,9 @@ def reserve(
             organization_id=org,
             run_id=run.id,
             node_run_id=attempt.node_run_id,
-            model=choice.model,
+            model=model_id,
             task=task,
-            prompt_version=choice.prompt_version,
+            prompt_version=prompt_version,
             input_cap=model.max_input_tokens,
             output_cap=model.max_output_tokens,
             reserved_picos=picos,
@@ -191,7 +218,8 @@ def reserve(
             created_at=at,
         )
     )
-    attempt.external_started_at = at
+    if mark_external:
+        attempt.external_started_at = at
     if run.requested_by is not None:
         audit(
             db,
@@ -199,9 +227,9 @@ def reserve(
             "inference.reserved",
             attempt.id,
             org,
-            {"model": choice.model, "task": task, "prompt_version": str(choice.prompt_version)},
+            {"model": model_id, "task": task, "prompt_version": str(prompt_version)},
         )
-    return Permit(attempt.id, org, choice.model, model, task, prompt, choice.prompt_version)
+    return Permit(attempt.id, org, model_id, model, task, prompt, prompt_version)
 
 
 def settle(db: Session, permit: Permit, outcome: Outcome, usage: Meter | None) -> bool:

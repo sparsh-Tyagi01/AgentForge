@@ -40,6 +40,7 @@ class InferenceExecutor:
         permit = self.permit
         if (
             self.used
+            or permit.task == "agent"
             or not isinstance(config, InferenceConfig)
             or (permit.organization_id, permit.attempt_id, permit.model_id, permit.prompt_version)
             != (ctx.organization_id, ctx.attempt_id, config.model, config.prompt_version)

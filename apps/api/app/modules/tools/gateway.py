@@ -12,12 +12,14 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.contracts import Contract
+from app.modules.agents.contracts import AGENT_NODE, AgentConfig, AgentTool, Checkpoint
 from app.modules.identity.models import Membership, User
 from app.modules.identity.routes import audit
 from app.modules.integrations.actions.bindings import active_binding
 from app.modules.integrations.actions.contracts import SPECS, Draft, Pull, ResourceBinding
 from app.modules.nodes.contracts import NodeError, NodeFault
 from app.modules.persistence.models import (
+    AgentCheckpoint,
     Approval,
     JsonObject,
     NodeAttempt,
@@ -166,6 +168,26 @@ def audit_tool(
         )
 
 
+def pinned_agent_tool(db: Session, node: NodeRun, config: JsonObject) -> AgentTool | None:
+    row = db.scalar(
+        select(AgentCheckpoint).where(
+            AgentCheckpoint.organization_id == node.organization_id,
+            AgentCheckpoint.run_id == node.run_id,
+            AgentCheckpoint.id == node.id,
+        )
+    )
+    if row is None:
+        return None
+    state = Checkpoint.model_validate(row.state_jsonb)
+    if (
+        state.phase not in {"decided", "approval"}
+        or state.decision is None
+        or state.decision.tool is None
+    ):
+        return None
+    return AgentConfig.model_validate(config).tools.get(state.decision.tool)
+
+
 def authorize_tool(
     db: Session,
     settings: Settings,
@@ -229,7 +251,11 @@ def authorize_tool(
         or action.node_id != node.node_id
         or action.idempotency_key != attempt.id.hex
         or manifest is None
-        or manifest.capability != action.tool
+        or (
+            action.tool == HTTP_READ
+            if spec.type == AGENT_NODE
+            else manifest.capability != action.tool
+        )
     ):
         return deny("TOOL_CONTEXT_DENIED")
     config = {key: value for key, value in spec.config.items() if key != "input"}
@@ -251,11 +277,22 @@ def authorize_tool(
             permit = HttpPermit(run.organization_id, pinned.url)
         else:
             spec_action = SPECS[tool]
-            connection_id = UUID(GitHubConfig.model_validate(config).connection_id)
-            if action.connection_id != connection_id or node.resolved_inputs is None:
+            expected: JsonValue
+            if spec.type == AGENT_NODE:
+                pinned_tool = pinned_agent_tool(db, node, config)
+                if pinned_tool is None or pinned_tool.action != tool:
+                    return deny("TOOL_CONTEXT_DENIED")
+                connection_id = UUID(pinned_tool.connection_id)
+                expected = pinned_tool.arguments
+            else:
+                connection_id = UUID(GitHubConfig.model_validate(config).connection_id)
+                if node.resolved_inputs is None:
+                    return deny("TOOL_CONTEXT_DENIED")
+                expected = node.resolved_inputs.get("input")
+            if action.connection_id != connection_id:
                 return deny("TOOL_CONTEXT_DENIED")
             args = spec_action.arguments.model_validate(action.arguments)
-            if args != spec_action.arguments.model_validate(node.resolved_inputs.get("input")):
+            if args != spec_action.arguments.model_validate(expected):
                 return deny("TOOL_ARGUMENTS_CHANGED")
             binding = active_binding(
                 db,

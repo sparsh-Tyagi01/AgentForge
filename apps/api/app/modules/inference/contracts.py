@@ -12,6 +12,7 @@ from app.core.contracts import Contract
 ModelId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]{0,63}$")]
 Key = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 Task = Literal["summarize", "classify", "extract"]
+InferenceTask = Task | Literal["agent"]
 Status = Literal["RESERVED", "REPORTED", "UNCERTAIN"]
 Outcome = Literal["OK", "INVALID_OUTPUT", "UNAVAILABLE", "TIMEOUT", "REJECTED", "OVERRUN"]
 INFERENCE_CAPABILITY = "llm.inference"
@@ -101,7 +102,7 @@ class ModelOutput(Contract):
 class CallOutput(Contract):
     id: UUID
     model: ModelId
-    task: Task
+    task: InferenceTask
     prompt_version: int
     status: Status
     outcome: Outcome | None

@@ -17,6 +17,7 @@ from app.core.config import Settings, get_settings
 from app.core.contracts import ErrorDetail, ErrorResponse
 from app.core.dependencies import DependencyProbe, InfrastructureProbe
 from app.core.logging import configure_logging
+from app.modules.agents.routes import router as agent_router
 from app.modules.debugger.routes import router as debugger_router
 from app.modules.debugger.stream import StreamBudget
 from app.modules.generation.routes import router as generation_router
@@ -155,6 +156,7 @@ def create_app(
     application.include_router(debugger_router, prefix="/api/v1")
     application.include_router(integration_router, prefix="/api/v1")
     application.include_router(tools_router, prefix="/api/v1")
+    application.include_router(agent_router, prefix="/api/v1")
     application.include_router(generation_router, prefix="/api/v1")
     application.include_router(inference_router, prefix="/api/v1")
     application.include_router(provider_actions_router, prefix="/api/v1")

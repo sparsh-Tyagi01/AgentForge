@@ -11,6 +11,7 @@ from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.modules.agents.contracts import AGENT_CAPABILITY, AGENT_NODE
 from app.modules.identity.models import Organization
 from app.modules.inference.accounting import Permit as InferencePermit
 from app.modules.inference.accounting import lock_org, reserve
@@ -211,7 +212,11 @@ def claim(
             approval_required = True
         else:
             rejection = decision
-    elif not allowed or manifest.capability and (spec.type, spec.version) != GITHUB_INGRESS:
+    elif not allowed or (
+        manifest.capability
+        and manifest.capability != AGENT_CAPABILITY
+        and (spec.type, spec.version) != GITHUB_INGRESS
+    ):
         rejection = "UNAUTHORIZED"
     elif node.resolved_inputs is None:
         rejection = "INVALID_INPUT"
@@ -313,22 +318,27 @@ async def execute_with_heartbeat(
                 lease_seconds=settings.workflow_lease_seconds,
             )
 
-    execution = asyncio.create_task(
-        NodeRuntime(
-            settings,
-            http_action=AuthorizedHttpAction(
-                claimed.permit, PolicyHttpAction(settings.http_egress_hosts)
-            )
-            if isinstance(claimed.permit, HttpPermit)
-            else None,
-            inference_action=InferenceExecutor(engine, settings, claimed.permit)
-            if isinstance(claimed.permit, InferencePermit)
-            else None,
-            provider_action=ProviderExecutor(claimed.permit, settings)
-            if isinstance(claimed.permit, ProviderPermit)
-            else None,
-        ).execute(claimed.node_type, claimed.version, claimed.config, claimed.context)
-    )
+    if claimed.node_type == AGENT_NODE:
+        from app.modules.runs.agent import execute_agent
+
+        execution = asyncio.create_task(execute_agent(engine, settings, message, claimed))
+    else:
+        execution = asyncio.create_task(
+            NodeRuntime(
+                settings,
+                http_action=AuthorizedHttpAction(
+                    claimed.permit, PolicyHttpAction(settings.http_egress_hosts)
+                )
+                if isinstance(claimed.permit, HttpPermit)
+                else None,
+                inference_action=InferenceExecutor(engine, settings, claimed.permit)
+                if isinstance(claimed.permit, InferencePermit)
+                else None,
+                provider_action=ProviderExecutor(claimed.permit, settings)
+                if isinstance(claimed.permit, ProviderPermit)
+                else None,
+            ).execute(claimed.node_type, claimed.version, claimed.config, claimed.context)
+        )
     try:
         while True:
             done, _ = await asyncio.wait({execution}, timeout=settings.workflow_heartbeat_seconds)

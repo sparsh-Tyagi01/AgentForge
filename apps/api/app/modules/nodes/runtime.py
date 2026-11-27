@@ -14,6 +14,7 @@ from pydantic import ConfigDict, Field, JsonValue, ValidationError, create_model
 
 from app.core.config import Settings
 from app.core.contracts import Contract
+from app.modules.agents.contracts import AGENT_NODE
 from app.modules.inference.contracts import NODE_TASKS
 from app.modules.nodes import builtins
 from app.modules.nodes.contracts import (
@@ -152,6 +153,10 @@ class NodeRuntime:
                 REGISTRY[inference_key],
                 inference_action or builtins.DeterministicExecutor(builtins.deny),
             )
+        agent_key = (AGENT_NODE, "1")
+        definitions[agent_key] = definition(
+            REGISTRY[agent_key], builtins.DeterministicExecutor(builtins.deny)
+        )
         self.registry = MappingProxyType(definitions)
         self._clock = clock
 

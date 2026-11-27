@@ -117,6 +117,11 @@ test("lists inference nodes and saves an added summarizer", async ({ page }) => 
     }));
   await page.reload();
   await expect(page.getByRole("group", { name: /^Summarize, / })).toBeVisible();
+  const agents = palette.getByRole("region", { name: "Agents" });
+  await agents.getByRole("button", { name: "Add Agent", exact: true }).click();
+  await expect(page.getByRole("group", { name: /^Agent, / })).toBeVisible();
+  await expect.poll(async () => (await (await page.request.get(draftPath)).json()).draft.nodes)
+    .toContainEqual(expect.objectContaining({type: "ai.agent", version: "1"}));
 });
 
 test("reviews missing requirements and opens an editable generated draft", async ({ page }) => {

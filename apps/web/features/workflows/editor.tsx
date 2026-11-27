@@ -271,7 +271,7 @@ export function Editor({ org, workflow, draft, session, catalog, canEdit, canPub
 }
 
 const categories = [
-  ["trigger", "Triggers"], ["data", "Data"], ["logic", "Logic"], ["llm", "LLM"],
+  ["trigger", "Triggers"], ["data", "Data"], ["logic", "Logic"], ["llm", "LLM"], ["ai", "Agents"],
   ["http", "Actions"], ["control", "Control"],
 ];
 

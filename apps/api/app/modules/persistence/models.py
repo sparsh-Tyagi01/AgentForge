@@ -25,6 +25,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.schema import SchemaItem
+from sqlalchemy.types import UserDefinedType
 
 from app.core.database import Base
 from app.modules.identity.models import (
@@ -1019,6 +1020,95 @@ class AgentCheckpoint(TenantEntity, Base):
     state_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE)
 
 
+class KnowledgeVector(UserDefinedType[str]):
+    cache_ok = True
+
+    def get_col_spec(self, **kw: object) -> str:
+        return "public.vector(384)"
+
+
+class KnowledgeDocument(TenantEntity, Base):
+    __tablename__ = "knowledge_documents"
+    __table_args__ = tenant_args(
+        "knowledge_documents",
+        UniqueConstraint("organization_id", "owner_id", "request_key"),
+        Index("ix_knowledge_job_due", "organization_id", "status", "due_at"),
+        CheckConstraint("revision >= 1 AND attempts BETWEEN 0 AND 3 AND size BETWEEN 1 AND 131072"),
+        CheckConstraint("visibility IN ('private', 'organization')"),
+        CheckConstraint("media_type IN ('text/plain', 'text/markdown')"),
+        CheckConstraint(
+            "status IN ('AWAITING_UPLOAD','QUEUED','INDEXING','READY','REJECTED','FAILED',"
+            "'DELETE_PENDING','DELETING','DELETE_FAILED','DELETED')"
+        ),
+    )
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    request_key: Mapped[str] = mapped_column(String(128))
+    request_digest: Mapped[str] = mapped_column(String(64))
+    title: Mapped[str] = mapped_column(String(120))
+    media_type: Mapped[str] = mapped_column(String(30))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    visibility: Mapped[str] = mapped_column(String(16))
+    readers: Mapped[list[str]] = mapped_column(JSON_TYPE)
+    object_version: Mapped[str | None] = mapped_column(String(1024))
+    status: Mapped[str] = mapped_column(String(24))
+    revision: Mapped[int] = mapped_column(Integer)
+    attempts: Mapped[int] = mapped_column(Integer)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    lease: Mapped[UUID | None] = mapped_column(Uuid)
+    error_code: Mapped[str | None] = mapped_column(String(32))
+
+
+class KnowledgeChunk(TenantEntity, Base):
+    __tablename__ = "knowledge_chunks"
+    __table_args__ = tenant_args(
+        "knowledge_chunks",
+        tenant_fk("knowledge_documents", "document_id", delete="CASCADE"),
+        UniqueConstraint("organization_id", "document_id", "revision", "ordinal"),
+        CheckConstraint(
+            "ordinal BETWEEN 0 AND 63 AND start_offset >= 0 AND end_offset > start_offset"
+        ),
+    )
+    document_id: Mapped[UUID] = mapped_column(Uuid)
+    revision: Mapped[int] = mapped_column(Integer)
+    ordinal: Mapped[int] = mapped_column(Integer)
+    start_offset: Mapped[int] = mapped_column(Integer)
+    end_offset: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(String(1000))
+    model_id: Mapped[str] = mapped_column(String(64))
+    embedding: Mapped[str] = mapped_column(KnowledgeVector())
+
+
+class KnowledgeAnswer(TenantEntity, Base):
+    __tablename__ = "knowledge_answers"
+    __table_args__ = tenant_args(
+        "knowledge_answers",
+        ForeignKeyConstraint(
+            ["organization_id", "run_id", "id"],
+            ["node_runs.organization_id", "node_runs.run_id", "node_runs.id"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_knowledge_answer_sources", "sources", postgresql_using="gin"),
+        json_object("answer_jsonb", limit=8192),
+    )
+    run_id: Mapped[UUID] = mapped_column(Uuid)
+    sources: Mapped[list[JsonObject]] = mapped_column(JSON_TYPE)
+    answer_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE)
+
+
+class KnowledgeThread(TenantEntity, Base):
+    __tablename__ = "knowledge_threads"
+    __table_args__ = tenant_args(
+        "knowledge_threads",
+        Index("ix_knowledge_thread_expiry", "organization_id", "expires_at"),
+        CheckConstraint("revision >= 1"),
+    )
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    revision: Mapped[int] = mapped_column(Integer)
+    messages: Mapped[list[str]] = mapped_column(JSON_TYPE)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 # Explicit registry for migrations, RLS and maintenance; identity audit remains the Stage 02 table.
 TENANT_TABLES = (
     Workflow,
@@ -1043,6 +1133,10 @@ TENANT_TABLES = (
     UsageEvent,
     InferenceCall,
     AgentCheckpoint,
+    KnowledgeDocument,
+    KnowledgeChunk,
+    KnowledgeAnswer,
+    KnowledgeThread,
     OutboxEvent,
     IdempotencyRecord,
     RetentionPolicy,

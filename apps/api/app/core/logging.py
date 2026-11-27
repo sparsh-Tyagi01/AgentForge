@@ -24,6 +24,7 @@ class JsonFormatter(logging.Formatter):
                         "workflow_version_id",
                         "node_run_id",
                         "attempt_id",
+                        "document_id",
                     )
                     if isinstance(value := getattr(record, field, None), UUID)
                 },

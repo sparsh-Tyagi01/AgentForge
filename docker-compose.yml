@@ -26,6 +26,18 @@ x-api: &api
     postgres: {condition: service_healthy}
     redis: {condition: service_healthy}
 
+x-knowledge-environment: &knowledge-env
+  AGENTFORGE_KNOWLEDGE_BUCKET: ${AGENTFORGE_KNOWLEDGE_BUCKET:-}
+  AGENTFORGE_KNOWLEDGE_BUCKET_OWNER: ${AGENTFORGE_KNOWLEDGE_BUCKET_OWNER:-}
+  AGENTFORGE_KNOWLEDGE_REGION: ${AGENTFORGE_KNOWLEDGE_REGION:-}
+  AGENTFORGE_KNOWLEDGE_KMS_KEY: ${AGENTFORGE_KNOWLEDGE_KMS_KEY:-}
+  AGENTFORGE_KNOWLEDGE_SCANNER_HOST: ${AGENTFORGE_KNOWLEDGE_SCANNER_HOST:-}
+  AGENTFORGE_KNOWLEDGE_SCANNER_PORT: ${AGENTFORGE_KNOWLEDGE_SCANNER_PORT:-3310}
+  AGENTFORGE_KNOWLEDGE_EMBEDDING_MODEL: ${AGENTFORGE_KNOWLEDGE_EMBEDDING_MODEL:-}
+  AGENTFORGE_KNOWLEDGE_EMBEDDING_VERSION: ${AGENTFORGE_KNOWLEDGE_EMBEDDING_VERSION:-}
+  AGENTFORGE_KNOWLEDGE_EMBEDDING_RESPONSE_MODEL: ${AGENTFORGE_KNOWLEDGE_EMBEDDING_RESPONSE_MODEL:-}
+  AGENTFORGE_KNOWLEDGE_KEYS: ${AGENTFORGE_KNOWLEDGE_KEYS:-}
+
 services:
   postgres:
     image: pgvector/pgvector:0.8.1-pg17@sha256:3e8b3adfd27b5707128f60956f62a793c3c9326ea8cfaf0eab7adccb5d700b21
@@ -59,7 +71,7 @@ services:
   api:
     <<: *api
     environment:
-      <<: *api-env
+      <<: [*api-env, *knowledge-env]
       AGENTFORGE_GENERATION_KEYS: ${AGENTFORGE_GENERATION_KEYS:-}
       AGENTFORGE_GENERATION_REQUESTS_PER_DAY: ${AGENTFORGE_GENERATION_REQUESTS_PER_DAY:-12}
       AGENTFORGE_GENERATION_SPEND_MICROUSD_PER_DAY: ${AGENTFORGE_GENERATION_SPEND_MICROUSD_PER_DAY:-100000}
@@ -89,7 +101,7 @@ services:
   worker:
     <<: *api
     environment:
-      <<: *api-env
+      <<: [*api-env, *knowledge-env]
       AGENTFORGE_LITELLM_KEYS: ${AGENTFORGE_LITELLM_KEYS:-}
     restart: on-failure
     stop_grace_period: 35s
@@ -114,6 +126,16 @@ services:
   scheduler:
     <<: *api
     command: [python, -m, app.modules.triggers.scheduler]
+    restart: on-failure
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+  knowledge:
+    <<: *api
+    profiles: [knowledge]
+    environment:
+      <<: [*api-env, *knowledge-env]
+    command: [python, -m, app.modules.knowledge.jobs]
     restart: on-failure
     depends_on:
       postgres: {condition: service_healthy}

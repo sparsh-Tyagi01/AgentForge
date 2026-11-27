@@ -17,6 +17,7 @@ from app.modules.inference.accounting import model_for
 from app.modules.inference.contracts import INFERENCE_CAPABILITY
 from app.modules.integrations.actions.bindings import active_binding
 from app.modules.integrations.actions.contracts import SPECS
+from app.modules.knowledge.service import accessible
 from app.modules.lifecycle.service import tenant_context
 from app.modules.persistence.models import Connection
 from app.modules.workflows.compiler import compile_workflow
@@ -154,15 +155,24 @@ def validate(
     db: DB,
     response: Response,
     request: Request,
+    actor: Human,
 ) -> CompilationResult:
-    result = compile_for_actor(graph, organization_id, role, db, auth_settings(request))
+    result = compile_for_actor(
+        graph, organization_id, role, db, auth_settings(request), actor_id=actor.id
+    )
     if not result.valid:
         response.status_code = 422
     return result
 
 
 def compile_for_actor(
-    graph: WorkflowV1, organization_id: UUID, role: Role, db: DB, settings: Settings
+    graph: WorkflowV1,
+    organization_id: UUID,
+    role: Role,
+    db: DB,
+    settings: Settings,
+    *,
+    actor_id: UUID | None = None,
 ) -> CompilationResult:
     checked: dict[tuple[str, str, tuple[str, ...], bool], bool] = {}
 
@@ -177,6 +187,11 @@ def compile_for_actor(
             if "|" not in connection_id:
                 return model_for(settings, organization_id, connection_id) is not None
             action, binding_id = connection_id.split("|", 1)
+            if action == "document":
+                if actor_id is None or not settings.knowledge_bucket:
+                    return False
+                tenant_context(db, organization_id)
+                return accessible(db, organization_id, actor_id, UUID(binding_id))
             spec = SPECS.get(action)
             if spec is None:
                 return False

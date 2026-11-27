@@ -42,6 +42,15 @@ class AgentTool(Contract):
 class AgentConfig(Contract):
     model: ModelId
     tools: dict[Identifier, AgentTool] = Field(default_factory=dict, max_length=MAX_TOOL_CHOICES)
+    knowledge_documents: list[ConnectionId] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="after")
+    def separate_knowledge_and_tools(self) -> "AgentConfig":
+        if self.knowledge_documents and self.tools:
+            raise ValueError("Grounded agents cannot dispatch tools")
+        if len(set(self.knowledge_documents)) != len(self.knowledge_documents):
+            raise ValueError("Duplicate knowledge documents")
+        return self
 
 
 class Decision(Contract):
@@ -57,6 +66,10 @@ class Decision(Contract):
         return self
 
 
+class GroundedDecision(Decision):
+    citations: list[Annotated[str, StringConstraints(pattern=r"^K[1-3]$")]] = Field(max_length=3)
+
+
 class ToolEvidence(Contract):
     action: Action
     result_sha256: ActionHash
@@ -68,6 +81,7 @@ class Checkpoint(Contract):
     phase: Phase
     decision: Decision | None = None
     evidence: ToolEvidence | None = None
+    grounded: bool = False
     tokens: int = Field(default=0, ge=0, le=10_000_000)
     steps: int = Field(default=0, ge=0, le=2)
 
@@ -102,3 +116,4 @@ class AgentOutput(Contract):
     steps: int = Field(ge=1, le=2)
     tokens: int = Field(ge=0, le=10_000_000)
     tool: ToolEvidence | None
+    knowledge_answer_ready: bool = Field(default=False, exclude_if=lambda value: not value)

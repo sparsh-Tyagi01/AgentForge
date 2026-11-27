@@ -28,6 +28,7 @@ from app.modules.workflows.schemas import MAX_BODY_BYTES
 
 _PRIVATE_KEYS = SENSITIVE_KEYS | {
     "connection_id",
+    "knowledge_documents",
     "credential_ref",
     "secret_ref",
     "credentials",
@@ -44,7 +45,7 @@ def normalized_key(key: str) -> str:
 
 
 PORTABLE_EXCLUDED = frozenset(map(normalized_key, _PRIVATE_KEYS))
-DRAFT_EXCLUDED = PORTABLE_EXCLUDED - {"connectionid"}
+DRAFT_EXCLUDED = PORTABLE_EXCLUDED - {"connectionid", "knowledgedocuments"}
 HTTP_URL = re.compile(r"""https?://[^\s<>"']+""", re.I)
 SECRET_REFERENCE = re.compile(r"secret://|arn:[^:]+:secretsmanager:|artifact://", re.I)
 

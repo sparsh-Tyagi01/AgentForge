@@ -28,6 +28,8 @@ from app.modules.inference.routes import router as inference_router
 from app.modules.integrations.actions.routes import router as provider_actions_router
 from app.modules.integrations.routes import router as integration_router
 from app.modules.integrations.vault import CredentialVault
+from app.modules.knowledge.adapters import Dependencies as KnowledgeDependencies
+from app.modules.knowledge.routes import router as knowledge_router
 from app.modules.lifecycle.routes import router as lifecycle_router
 from app.modules.runs.routes import router as runs_router
 from app.modules.tools.routes import router as tools_router
@@ -47,6 +49,7 @@ def create_app(
     integration_transport: httpx.BaseTransport | None = None,
     credential_vault: CredentialVault | None = None,
     generation_provider: InferenceProvider | None = None,
+    knowledge_dependencies: KnowledgeDependencies | None = None,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -84,6 +87,7 @@ def create_app(
     application.state.integration_transport = integration_transport
     application.state.credential_vault = credential_vault
     application.state.generation_provider = generation_provider
+    application.state.knowledge_dependencies = knowledge_dependencies
     application.state.debugger_budget = StreamBudget()
 
     @application.exception_handler(IntegrityError)
@@ -156,6 +160,7 @@ def create_app(
     application.include_router(debugger_router, prefix="/api/v1")
     application.include_router(integration_router, prefix="/api/v1")
     application.include_router(tools_router, prefix="/api/v1")
+    application.include_router(knowledge_router, prefix="/api/v1")
     application.include_router(agent_router, prefix="/api/v1")
     application.include_router(generation_router, prefix="/api/v1")
     application.include_router(inference_router, prefix="/api/v1")

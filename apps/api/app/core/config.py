@@ -95,6 +95,48 @@ class Settings(BaseSettings):
     inference_tenants: dict[UUID, TenantBudget] = Field(default_factory=dict)
     litellm_keys: dict[UUID, SecretStr] = Field(default_factory=dict)
 
+    knowledge_bucket: str = ""
+    knowledge_bucket_owner: str = ""
+    knowledge_region: str = ""
+    knowledge_kms_key: str = ""
+    knowledge_scanner_host: str = ""
+    knowledge_scanner_port: int = Field(default=3310, ge=1, le=65535)
+    knowledge_embedding_model: str = ""
+    knowledge_embedding_version: str = ""
+    knowledge_embedding_response_model: str = ""
+    knowledge_keys: dict[UUID, SecretStr] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def knowledge_configuration(self) -> "Settings":
+        if self.knowledge_bucket and (
+            not fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", self.knowledge_bucket)
+            or not fullmatch(r"[0-9]{12}", self.knowledge_bucket_owner)
+            or not fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+", self.knowledge_region)
+            or not fullmatch(
+                rf"arn:aws(?:-[a-z]+)?:kms:{self.knowledge_region}:{self.knowledge_bucket_owner}:"
+                r"key/(?:[0-9a-f-]{36}|mrk-[0-9a-f]{32})",
+                self.knowledge_kms_key,
+            )
+            or not HOSTNAME.fullmatch(self.knowledge_scanner_host)
+            or not self.litellm_origin
+            or not fullmatch(r"[a-z][a-z0-9_.-]{0,63}", self.knowledge_embedding_model)
+            or not fullmatch(r"[a-z][a-z0-9_.-]{0,63}", self.knowledge_embedding_version)
+            or not fullmatch(r"[A-Za-z0-9_./:@-]{1,128}", self.knowledge_embedding_response_model)
+        ):
+            raise ValueError("Invalid knowledge storage, scanner or embedding configuration")
+        keys = [secret.get_secret_value() for secret in self.knowledge_keys.values()]
+        if bool(keys) and (
+            not self.knowledge_bucket
+            or len(set(keys)) != len(keys)
+            or any(not fullmatch(r"[!-~]{12,512}", value) for value in keys)
+            or set(keys).intersection(
+                key.get_secret_value()
+                for key in (*self.litellm_keys.values(), *self.generation_keys.values())
+            )
+        ):
+            raise ValueError("Invalid knowledge embedding keys")
+        return self
+
     generation_keys: dict[UUID, SecretStr] = Field(default_factory=dict)
     generation_requests_per_day: int = Field(default=12, ge=1, le=1000)
     generation_spend_microusd_per_day: int = Field(default=100_000, ge=1, le=100_000_000)

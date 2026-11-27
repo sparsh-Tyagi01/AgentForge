@@ -387,7 +387,14 @@ def validate_draft(
                 ),
             ),
         )
-    return compile_for_actor(graph, access.organization_id, access.role, db, auth_settings(request))
+    return compile_for_actor(
+        graph,
+        access.organization_id,
+        access.role,
+        db,
+        auth_settings(request),
+        actor_id=access.actor.id,
+    )
 
 
 @router.post(

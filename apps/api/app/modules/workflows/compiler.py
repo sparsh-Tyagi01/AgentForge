@@ -142,6 +142,12 @@ def compile_workflow(graph: WorkflowV1, *, allow: CapabilityCheck) -> Compilatio
         if isinstance(parsed, AgentConfig):
             if not allow(manifest, parsed.model):
                 issue("unauthorized_node", path + "/config/model", "Agent model is unavailable")
+            if any(not allow(manifest, f"document|{doc}") for doc in parsed.knowledge_documents):
+                issue(
+                    "unauthorized_node",
+                    path + "/config/knowledge_documents",
+                    "Knowledge document is unavailable",
+                )
             for agent_tool in parsed.tools.values():
                 if not allow(manifest, f"{agent_tool.action}|{agent_tool.connection_id}"):
                     issue(

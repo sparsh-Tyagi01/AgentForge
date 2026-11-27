@@ -52,7 +52,9 @@ def execution_plan(
         graph = WorkflowV1.model_validate(version.graph_jsonb)
     except ValidationError as exc:
         raise HTTPException(422) from exc
-    result = compile_for_actor(graph, access.organization_id, access.role, db, settings)
+    result = compile_for_actor(
+        graph, access.organization_id, access.role, db, settings, actor_id=access.actor.id
+    )
     plan = result.plan
     if plan is None:
         raise HTTPException(422)

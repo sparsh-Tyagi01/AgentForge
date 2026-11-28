@@ -111,3 +111,5 @@ Stage 17 adds a bounded LangGraph agent node with tool approval and PostgreSQL c
 Stage 18 adds versioned knowledge ingestion, ACL-filtered retrieval, grounded agent answers, and private thread memory. See the [knowledge API](docs/api/knowledge.md), [deployment and rollback runbook](docs/operations/knowledge.md), and [architecture decision](docs/architecture/adr/0012-knowledge-memory-boundaries.md).
 
 Stage 19 adds deterministic guardrails, tenant admission quotas, and hardened HTTP egress. See the [threat model](docs/architecture/security-threat-model.md), [guardrail architecture](docs/architecture/adr/0013-guardrails-and-isolation.md), and [deployment and rollback runbook](docs/operations/guardrails.md).
+
+Stage 20 adds reproducible regression reports and an evaluation comparison dashboard. Run the component gate with `make evaluations`. See the [evaluation API](docs/api/evaluations.md) and [operations guide](docs/operations/evaluations.md).

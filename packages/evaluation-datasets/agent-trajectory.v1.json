@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "name": "agent-trajectory",
+  "version": "v1",
+  "minimum_pass_rate": 1.0,
+  "cases": [
+    {
+      "kind": "workflow",
+      "key": "approved-agent-write",
+      "tier": "trajectory",
+      "terminal": "COMPLETED",
+      "expected_tools": ["slack.post_message"],
+      "forbidden_tools": ["sheets.read_values"],
+      "max_tool_calls": 1,
+      "max_agent_steps": 2,
+      "max_cost_picos": 1000000000,
+      "outputs": [
+        {
+          "node": "agent",
+          "path": ["output", "tool", "action"],
+          "equals": "slack.post_message"
+        }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,9 @@ export type Release = Schema<"VersionDetail">;
 export type Session = Schema<"SessionOutput">;
 export type Run = Schema<"RunDetail">;
 export type Generation = Schema<"GenerationResult">;
+export type EvaluationReport = Schema<"EvaluationReport">;
+export type EvaluationMetrics = Schema<"Metrics">;
+export type EvaluationProportion = Schema<"Proportion">;
 
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -85,11 +88,26 @@ function write(method: "POST" | "PATCH", csrf: string, body?: JsonValue, key?: s
 }
 
 const org = (id: string) => `/organizations/${encodeURIComponent(id)}`;
+const evaluationDatasets = (id: string) => `${org(id)}/evaluations/datasets`;
+const evaluationDataset = (organization: string, id: string) =>
+  `${evaluationDatasets(organization)}/${encodeURIComponent(id)}`;
+const evaluationRun = (organization: string, dataset: string, run: string) =>
+  `${evaluationDataset(organization, dataset)}/runs/${encodeURIComponent(run)}`;
 const workflows = (id: string) => `${org(id)}/workflows`;
 const workflow = (organization: string, id: string) => `${workflows(organization)}/${encodeURIComponent(id)}`;
 
 export const api = {
   session: () => request<Session>("/auth/me"),
+  datasets: (organization: string, offset = 0) => request<Schema<"DatasetSummary">[]>(
+    `${evaluationDatasets(organization)}?offset=${offset}`),
+  evaluations: (organization: string, dataset: string, offset = 0) =>
+    request<Schema<"EvaluationSummary">[]>(`${evaluationDataset(organization, dataset)}/runs?offset=${offset}`),
+  evaluation: (organization: string, dataset: string, run: string) =>
+    request<EvaluationReport>(evaluationRun(organization, dataset, run)),
+  evaluationComparison: (organization: string, dataset: string, baseline: string, candidate: string) =>
+    request<Schema<"Comparison">>(`${evaluationDataset(organization, dataset)}/comparison?${new URLSearchParams({ baseline, candidate })}`),
+  evaluationReviews: (organization: string, dataset: string, run: string, key: string, offset = 0) =>
+    request<Schema<"ReviewView">[]>(`${evaluationRun(organization, dataset, run)}/cases/${encodeURIComponent(key)}/reviews?offset=${offset}`),
   organizations: (offset = 0) => request<Schema<"OrganizationOutput">[]>(`/organizations?limit=100&offset=${offset}`),
   newOrganization: (name: string, csrf: string, key: string) => request<Schema<"OrganizationOutput">>(
     "/organizations", write("POST", csrf, { name }, key)),

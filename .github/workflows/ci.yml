@@ -26,6 +26,11 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: make lint typecheck test
       - run: make contracts && git diff --exit-code -- docs/api/openapi.json packages/api-client/src/schema.d.ts packages/workflow-schemas/workflow-v1.schema.json packages/workflow-schemas/node-sdk-v1.schema.json
+      - name: Gate the versioned component dataset
+        run: |
+          uv run --frozen python scripts/evaluate.py > /tmp/agentforge-component-evaluation.json || result=$?
+          cat /tmp/agentforge-component-evaluation.json
+          exit "${result:-0}"
       - run: make build
       - run: cp .env.example .env
       - name: Boot the complete local environment
@@ -40,7 +45,10 @@ jobs:
           set -a
           . ./.env
           set +a
+          export AGENTFORGE_EVALUATION_REPORT_PATH=/tmp/agentforge-workflow-evaluation.json
           make integration
+          test -s "$AGENTFORGE_EVALUATION_REPORT_PATH"
+          cat "$AGENTFORGE_EVALUATION_REPORT_PATH"
       - name: Install browser test runtime
         run: npx playwright install --with-deps chromium
       - name: Verify the workflow editor in Chromium

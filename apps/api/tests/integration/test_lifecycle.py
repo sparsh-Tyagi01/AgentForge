@@ -385,7 +385,7 @@ def test_cli_dry_run_execution_and_safe_downgrade_refusal(pg_identity, migration
     with h.engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == "0017_guardrail_rates"
+            == "0018_evaluation_reviews"
         )
         assert (
             connection.execute(

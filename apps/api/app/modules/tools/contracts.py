@@ -16,6 +16,7 @@ Decision = Literal["ALLOW", "DENY", "REQUIRE_APPROVAL"]
 ApprovalStatus = Literal["REQUESTED", "APPROVED", "REJECTED", "EXPIRED", "REVOKED", "CONSUMED"]
 ActionHash = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Tool = Literal["http.request.read"] | Action
+TOOL_CONTRACT_VERSION = "v1"
 JsonUUID = Annotated[UUID, Field(strict=False)]
 
 

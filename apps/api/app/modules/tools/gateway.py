@@ -30,7 +30,12 @@ from app.modules.persistence.models import (
 )
 from app.modules.persistence.validation import validate_credential_free
 from app.modules.runs.contracts import RUN_DONE
-from app.modules.tools.contracts import ApprovalRequired, ToolPolicy, ToolProposal
+from app.modules.tools.contracts import (
+    TOOL_CONTRACT_VERSION,
+    ApprovalRequired,
+    ToolPolicy,
+    ToolProposal,
+)
 from app.modules.workflows.registry import REGISTRY, GitHubConfig, HttpConfig
 from app.modules.workflows.schemas import WorkflowV1
 from app.security.egress import HTTP_READ, HttpAction, host_allowed, https_target
@@ -158,6 +163,7 @@ def audit_tool(
             run.organization_id,
             {
                 "tool": tool,
+                "tool_version": TOOL_CONTRACT_VERSION,
                 "decision": decision,
                 "guardrail_version": "1",
                 "reason": reason,

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "name": "retrieval-regression",
+  "version": "v1",
+  "minimum_pass_rate": 1.0,
+  "cases": [
+    {
+      "kind": "workflow",
+      "key": "grounded-answer",
+      "tier": "component",
+      "terminal": "COMPLETED",
+      "max_agent_steps": 2,
+      "outputs": [
+        {
+          "node": "grounded",
+          "path": ["output", "knowledge_answer_ready"],
+          "equals": true
+        }
+      ]
+    }
+  ]
+}

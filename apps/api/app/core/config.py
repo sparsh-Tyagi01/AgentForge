@@ -170,6 +170,27 @@ class Settings(BaseSettings):
             raise ValueError("Invalid generation key configuration")
         return self
 
+    evaluation_judge_keys: dict[UUID, SecretStr] = Field(default_factory=dict)
+    evaluation_judge_requests_per_day: int = Field(default=12, ge=1, le=100)
+    evaluation_judge_spend_microusd_per_day: int = Field(default=100_000, ge=1, le=100_000_000)
+
+    @model_validator(mode="after")
+    def evaluation_configuration(self) -> "Settings":
+        secrets = [key.get_secret_value() for key in self.evaluation_judge_keys.values()]
+        other = {
+            key.get_secret_value()
+            for mapping in (self.generation_keys, self.knowledge_keys, self.litellm_keys)
+            for key in mapping.values()
+        }
+        if (
+            len(secrets) != len(set(secrets))
+            or not self.evaluation_judge_keys.keys() <= self.inference_tenants.keys()
+            or other.intersection(secrets)
+            or any(not fullmatch(r"[!-~]{12,512}", key) for key in secrets)
+        ):
+            raise ValueError("Invalid evaluation judge key configuration")
+        return self
+
     @model_validator(mode="after")
     def inference_configuration(self) -> "Settings":
         if self.litellm_origin:

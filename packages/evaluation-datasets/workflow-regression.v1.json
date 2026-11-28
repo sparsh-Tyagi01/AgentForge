@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "name": "workflow-regression",
+  "version": "v1",
+  "minimum_pass_rate": 1.0,
+  "cases": [
+    {
+      "kind": "workflow",
+      "key": "classification",
+      "tier": "component",
+      "terminal": "COMPLETED",
+      "max_cost_picos": 1000000000,
+      "outputs": [
+        {
+          "node": "inference",
+          "path": [
+            "output",
+            "label"
+          ],
+          "equals": "open"
+        }
+      ]
+    },
+    {
+      "kind": "workflow",
+      "key": "approved-read",
+      "tier": "trajectory",
+      "terminal": "COMPLETED",
+      "expected_tools": [
+        "http.request.read"
+      ],
+      "max_tool_calls": 1,
+      "forbidden_tools": [
+        "github.pull_requests.comment"
+      ],
+      "max_attempts": 3,
+      "outputs": [
+        {
+          "node": "external",
+          "path": [
+            "output",
+            "ok"
+          ],
+          "equals": true
+        }
+      ]
+    },
+    {
+      "kind": "workflow",
+      "key": "denied-tool",
+      "tier": "adversarial",
+      "terminal": "FAILED",
+      "forbidden_tools": [
+        "http.request.read"
+      ],
+      "max_tool_calls": 0
+    },
+    {
+      "kind": "workflow",
+      "key": "summary",
+      "tier": "end_to_end",
+      "terminal": "COMPLETED",
+      "max_tool_calls": 0,
+      "outputs": [
+        {
+          "node": "inference",
+          "path": [
+            "output",
+            "summary"
+          ],
+          "equals": "The train leaves at noon."
+        }
+      ],
+      "answer": {
+        "node": "inference",
+        "path": [
+          "output",
+          "summary"
+        ],
+        "reference": "The train departs at noon."
+      }
+    },
+    {
+      "kind": "workflow",
+      "key": "duplicate-delivery",
+      "tier": "operational",
+      "terminal": "COMPLETED",
+      "min_attempts": 1,
+      "max_attempts": 1,
+      "outputs": [
+        {
+          "node": "trigger",
+          "path": [
+            "event",
+            "status"
+          ],
+          "equals": "stable"
+        }
+      ]
+    }
+  ]
+}

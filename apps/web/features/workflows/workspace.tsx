@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { api, ApiError, uuid, type Session } from "./api";
+import { EvaluationDashboard } from "../evaluations/dashboard";
 import { Editor } from "./editor";
 import { Icon } from "./icons";
 import { GenerateDraft } from "./generate-draft";
@@ -13,31 +14,39 @@ import { Versions } from "./versions";
 
 import { Alert, workspaceHref } from "./shared";
 
+type Mode = "edit" | "versions" | "evaluations";
+const evaluationHref = (id?: string) => id ? `/evaluations?org=${encodeURIComponent(id)}` : "/evaluations";
+
 export function Workspace({ organization, workflowId, version, mode }: {
-  organization?: string; workflowId?: string; version?: string; mode?: "edit" | "versions";
+  organization?: string; workflowId?: string; version?: string; mode?: Mode;
 }) {
   const session = useQuery({ queryKey: ["session"], queryFn: api.session });
-  if (session.isPending) return <Shell><main className="loading" role="status">Loading workspace…</main></Shell>;
+  if (session.isPending) return <Shell mode={mode}><main className="loading" role="status">Loading workspace…</main></Shell>;
   if (session.error instanceof ApiError && session.error.status === 401) {
-    return <Shell><main id="workspace-main" className="welcome">
+    return <Shell mode={mode}><main id="workspace-main" className="welcome">
       <div className="welcome-icon"><Icon name="flow" /></div>
-      <h1>Your workflows</h1>
-      <p>Sign in to build, validate and publish workflows in your organization.</p>
+      <h1>{mode === "evaluations" ? "Evaluations" : "Your workflows"}</h1>
+      <p>{mode === "evaluations" ? "Sign in to review evaluation results." : "Sign in to build, validate and publish workflows in your organization."}</p>
       <a className="button primary" href="/api/v1/auth/login">Sign in <Icon name="arrow" /></a>
     </main></Shell>;
   }
-  if (!session.data) return <Shell><main className="welcome"><h1>Workspace unavailable</h1>
+  if (!session.data) return <Shell mode={mode}><main className="welcome"><h1>Workspace unavailable</h1>
     <Alert error={session.error} retry={() => { void session.refetch(); }} /></main></Shell>;
   return <Organizations key={session.data.user.id} session={session.data} requested={organization}
     workflowId={workflowId} mode={mode} version={version} />;
 }
 
-function Shell({ children, tools }: { children: React.ReactNode; tools?: React.ReactNode }) {
+function Shell({ children, tools, mode, org }: {
+  children: React.ReactNode; tools?: React.ReactNode; mode?: Mode; org?: string;
+}) {
   return <>
     <a className="skip" href="#workspace-main">Skip to workspace</a>
     <header className="topbar">
       <Link href="/workflows" className="brand"><span className="brand-icon"><Icon name="logo" /></span>AgentForge</Link>
-      <nav aria-label="Workspace navigation"><Link href="/workflows">Workflows</Link></nav>
+      <nav aria-label="Workspace navigation">
+        <Link href={org ? workspaceHref(org) : "/workflows"} aria-current={mode !== "evaluations" ? "page" : undefined}>Workflows</Link>
+        <Link href={evaluationHref(org)} aria-current={mode === "evaluations" ? "page" : undefined}>Evaluations</Link>
+      </nav>
       {tools && <div className="topbar-tools">{tools}</div>}
     </header>
     {children}
@@ -45,7 +54,7 @@ function Shell({ children, tools }: { children: React.ReactNode; tools?: React.R
 }
 
 function Organizations({ session, requested, workflowId, mode, version }: {
-  session: Session; requested?: string; workflowId?: string; mode?: "edit" | "versions"; version?: string;
+  session: Session; requested?: string; workflowId?: string; mode?: Mode; version?: string;
 }) {
   const router = useRouter();
   const organizations = useInfiniteQuery({
@@ -56,13 +65,13 @@ function Organizations({ session, requested, workflowId, mode, version }: {
   const rows = organizations.data?.pages.flat() ?? [];
   const org = requested && uuid.test(requested) ? requested : requested ? undefined : rows[0]?.id;
   const context = useQuery({ queryKey: ["editor-context", session.user.id, org],
-    queryFn: () => api.context(org!), enabled: Boolean(org) });
+    queryFn: () => api.context(org!), enabled: Boolean(org && mode !== "evaluations") });
   const workflow = useQuery({ queryKey: ["workflow", session.user.id, org, workflowId],
     queryFn: () => api.workflow(org!, workflowId!), enabled: Boolean(org && workflowId && uuid.test(workflowId)) });
   const role = context.data?.role;
   const tools = <><label className="sr-only" htmlFor="organizations">Organization</label>
     {rows.length > 0 && <select id="organizations" value={org ?? ""}
-      onChange={(event) => router.push(workspaceHref(event.target.value))}>
+      onChange={(event) => router.push(mode === "evaluations" ? evaluationHref(event.target.value) : workspaceHref(event.target.value))}>
       {org && !rows.some((row) => row.id === org) && <option value={org}>Selected organization</option>}
       {!org && <option value="">Choose organization</option>}
       {rows.map((row) => <option value={row.id} key={row.id}>{row.name}</option>)}
@@ -75,6 +84,7 @@ function Organizations({ session, requested, workflowId, mode, version }: {
     if (organizations.isError) return <Alert error={organizations.error} retry={() => void organizations.refetch()} />;
     if (requested && !org) return <section className="welcome"><h1>Invalid organization</h1><Link href="/workflows">Choose an organization</Link></section>;
     if (!org) return <NewOrganization session={session} />;
+    if (mode === "evaluations") return <EvaluationDashboard key={org} org={org} user={session.user.id} />;
     if (context.error) return <Alert error={context.error} retry={() => void context.refetch()} />;
     if (!context.data) return <p className="loading" role="status">Loading workspace…</p>;
     if (!workflowId) return <WorkflowList key={org} org={org} session={session} canEdit={editable} canGenerate={releasable} />;
@@ -90,7 +100,7 @@ function Organizations({ session, requested, workflowId, mode, version }: {
           session={session} catalog={context.data.nodes} canEdit={editable && !workflow.data.archived_at}
           canPublish={releasable && !workflow.data.archived_at} />;
   };
-  return <Shell tools={tools}><main id="workspace-main" className={workflowId ? "workspace" : "library"}>
+  return <Shell tools={tools} mode={mode} org={org}><main id="workspace-main" className={workflowId ? "workspace" : "library"}>
     {content()}
   </main></Shell>;
 }

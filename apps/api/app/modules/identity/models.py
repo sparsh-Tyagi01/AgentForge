@@ -7,10 +7,12 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     String,
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -98,6 +100,12 @@ class IdentityIdempotency(Base):
 class IdentityAudit(Base):
     __tablename__ = "identity_audit_logs"
     __table_args__ = (
+        Index(
+            "ix_evaluation_tool_evidence",
+            "organization_id",
+            text("(metadata ->> 'run_id')"),
+            postgresql_where=text("action = 'tool.decision'"),
+        ).ddl_if(dialect="postgresql"),
         CheckConstraint(
             "(actor_kind = 'user' AND actor_id IS NOT NULL AND database_actor IS NULL) OR "
             "(actor_kind = 'database' AND actor_id IS NULL AND database_actor IS NOT NULL)",

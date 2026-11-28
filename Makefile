@@ -1,4 +1,4 @@
-.PHONY: install lint typecheck test contracts build up down integration
+.PHONY: install lint typecheck test contracts build up down integration evaluations
 install:
 	uv sync --frozen
 	npm ci --ignore-scripts
@@ -23,3 +23,6 @@ down:
 	docker compose down
 integration:
 	AGENTFORGE_INTEGRATION=1 AGENTFORGE_ENVIRONMENT=test uv run --frozen pytest -m integration
+
+evaluations:
+	uv run --frozen python scripts/evaluate.py

@@ -20,6 +20,7 @@ from app.core.logging import configure_logging
 from app.modules.agents.routes import router as agent_router
 from app.modules.debugger.routes import router as debugger_router
 from app.modules.debugger.stream import StreamBudget
+from app.modules.evaluations import reviews as evaluation_reviews
 from app.modules.generation.routes import router as generation_router
 from app.modules.identity.oidc import OIDCClient
 from app.modules.identity.routes import router as identity_router
@@ -49,6 +50,7 @@ def create_app(
     integration_transport: httpx.BaseTransport | None = None,
     credential_vault: CredentialVault | None = None,
     generation_provider: InferenceProvider | None = None,
+    evaluation_provider: InferenceProvider | None = None,
     knowledge_dependencies: KnowledgeDependencies | None = None,
 ) -> FastAPI:
     @asynccontextmanager
@@ -87,6 +89,7 @@ def create_app(
     application.state.integration_transport = integration_transport
     application.state.credential_vault = credential_vault
     application.state.generation_provider = generation_provider
+    application.state.evaluation_provider = evaluation_provider
     application.state.knowledge_dependencies = knowledge_dependencies
     application.state.debugger_budget = StreamBudget()
 
@@ -164,6 +167,7 @@ def create_app(
     application.include_router(agent_router, prefix="/api/v1")
     application.include_router(generation_router, prefix="/api/v1")
     application.include_router(inference_router, prefix="/api/v1")
+    application.include_router(evaluation_reviews.router, prefix="/api/v1")
     application.include_router(provider_actions_router, prefix="/api/v1")
     return application
 

@@ -42,7 +42,7 @@ def test_migration_upgrade_downgrade_and_reupgrade(migration_database):
     with engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == "0017_guardrail_rates"
+            == "0018_evaluation_reviews"
         )
 
 

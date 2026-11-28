@@ -800,6 +800,35 @@ class EvaluationResult(TenantEntity, Base):
     metrics_jsonb: Mapped[JsonObject] = mapped_column(JSON_TYPE, default=dict)
 
 
+class EvaluationReview(TenantEntity, Base):
+    __tablename__ = "evaluation_reviews"
+    __table_args__ = tenant_args(
+        "evaluation_reviews",
+        tenant_fk("evaluation_results", "result_id", delete="CASCADE"),
+        Index("ix_evaluation_reviews_result", "organization_id", "result_id", "created_at"),
+        Index(
+            "uq_evaluation_review_judge",
+            "organization_id",
+            "result_id",
+            unique=True,
+            postgresql_where=text("kind = 'JUDGE'"),
+        ),
+        CheckConstraint(
+            "(kind = 'HUMAN' AND status = 'ACCEPTED' AND cost_picos IS NULL) OR "
+            "(kind = 'JUDGE' AND status IN ('PENDING','ACCEPTED','UNCALIBRATED','UNAVAILABLE') "
+            "AND cost_picos IS NOT NULL AND cost_picos >= 0)",
+            name="ck_evaluation_review_state",
+        ),
+        json_object("details", limit=4096),
+    )
+    result_id: Mapped[UUID] = mapped_column(Uuid)
+    reviewer_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    kind: Mapped[str] = mapped_column(String(5))
+    status: Mapped[str] = mapped_column(String(16))
+    cost_picos: Mapped[int | None] = mapped_column(BigInteger)
+    details: Mapped[JsonObject] = mapped_column(JSON_TYPE)
+
+
 class InferenceCall(TenantEntity, Base):
     __tablename__ = "inference_calls"
     __table_args__ = tenant_args(
@@ -842,6 +871,7 @@ class InferenceCall(TenantEntity, Base):
     run_id: Mapped[UUID] = mapped_column(Uuid)
     node_run_id: Mapped[UUID] = mapped_column(Uuid)
     model: Mapped[str] = mapped_column(String(64))
+    response_model: Mapped[str | None] = mapped_column(String(128))
     task: Mapped[str] = mapped_column(String(16))
     prompt_version: Mapped[int] = mapped_column(Integer)
     input_cap: Mapped[int] = mapped_column(Integer)
@@ -1142,6 +1172,7 @@ TENANT_TABLES = (
     EvaluationCase,
     EvaluationRun,
     EvaluationResult,
+    EvaluationReview,
     UsageEvent,
     InferenceCall,
     AgentCheckpoint,

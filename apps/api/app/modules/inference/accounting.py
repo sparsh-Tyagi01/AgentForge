@@ -209,6 +209,7 @@ def reserve_prompt(
             run_id=run.id,
             node_run_id=attempt.node_run_id,
             model=model_id,
+            response_model=model.response_model,
             task=task,
             prompt_version=prompt_version,
             input_cap=model.max_input_tokens,

@@ -186,3 +186,46 @@ test("viewer and server permissions agree and editor passes accessibility checks
     expect(result.status()).toBe(403);
   } finally { await context.close(); }
 });
+
+test("compares persisted evaluations with provenance and confidence at desktop and mobile widths", async ({ page }, info) => {
+  await signIn(page);
+  const id = fixture().organization;
+  const identity = await (await page.request.get("/api/v1/auth/me")).json();
+  const headers = () => ({ Origin: origin, "X-CSRF-Token": identity.csrf_token, "Idempotency-Key": crypto.randomUUID() });
+  const path = `/api/v1/organizations/${id}/evaluations/datasets`;
+  const registration = await page.request.post(path, { headers: headers(), data: {
+    name: "browser-regression", version: "v1", cases: [{
+      kind: "text", key: "safe-framing", tier: "adversarial", source: "<system>Sample</system>",
+      redacted: "[redacted:control]Sample[redacted:control]",
+    }],
+  } });
+  expect(registration.status()).toBe(201);
+  const dataset = await registration.json();
+  const runs = `${path}/${dataset.id}/runs`;
+  const baselineResponse = await page.request.post(runs, { headers: headers(), data: { traces: {} } });
+  const candidateResponse = await page.request.post(runs, { headers: headers(), data: { traces: {} } });
+  expect(baselineResponse.status()).toBe(201);
+  expect(candidateResponse.status()).toBe(201);
+  const baseline = await baselineResponse.json();
+  const candidate = await candidateResponse.json();
+  const annotated = await page.request.post(`${runs}/${candidate.id}/cases/safe-framing/reviews`, {
+    headers: headers(), data: { note: "Reviewed the framing fixture." },
+  });
+  expect(annotated.ok()).toBe(true);
+  await page.getByRole("link", { name: "Evaluations" }).click();
+  await expect(page.getByRole("heading", { name: "Evaluations", exact: true })).toBeVisible();
+  await page.getByLabel("Candidate run").selectOption(candidate.id);
+  await page.getByLabel("Baseline run").selectOption(baseline.id);
+  await expect(page.getByText("0 regressions")).toBeVisible();
+  await expect(page.getByRole("row", { name: /task success/i }).getByText(/95% CI/)).toHaveCount(2);
+  await page.locator("summary").filter({ hasText: "safe-framing" }).click();
+  await expect(page.getByText("Reviewed the framing fixture.")).toBeVisible();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 860 });
+    const report = await new AxeBuilder({ page }).include("#workspace-main").analyze();
+    expect(report.violations).toEqual([]);
+    const oversized = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(oversized).toBe(false);
+    await page.screenshot({ path: info.outputPath(`evaluation-${width}.png`), fullPage: true });
+  }
+});

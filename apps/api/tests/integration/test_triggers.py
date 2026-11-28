@@ -267,4 +267,4 @@ def test_enabled_trigger_blocks_downgrade_until_disabled(pg_identity, migration_
     up = migrate("upgrade", "head")
     assert up.returncode == 0, up.stderr
     check = migrate("check")
-    assert check.returncode == 0, check.stderr
+    assert check.returncode == 0, check.stdout + check.stderr

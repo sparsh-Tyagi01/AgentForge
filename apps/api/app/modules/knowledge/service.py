@@ -17,8 +17,8 @@ from app.modules.knowledge.contracts import (
     Citation,
     Hit,
 )
-from app.modules.persistence.validation import validate_credential_free
 from app.modules.workflows.lifecycle_service import contains_secret_markers
+from app.security.guardrails import model_text, reject_credentials
 
 
 @dataclass(frozen=True)
@@ -46,7 +46,7 @@ def parse_text(data: bytes) -> str:
 def chunks(data: bytes) -> list[Chunk]:
     value = parse_text(data)
     try:
-        validate_credential_free(value)
+        reject_credentials(value)
         if contains_secret_markers({"text": value}):
             raise ValueError
     except ValueError as exc:
@@ -143,7 +143,9 @@ def retrieve(
 
 
 def evidence(hits: list[Hit]) -> list[JsonValue]:
-    return [{"id": f"K{index}", "text": hit.text} for index, hit in enumerate(hits, start=1)]
+    return [
+        {"id": f"K{index}", "text": model_text(hit.text)} for index, hit in enumerate(hits, start=1)
+    ]
 
 
 def accessible(

@@ -20,6 +20,7 @@ from app.modules.workflows.lifecycle_service import contains_secret_markers, saf
 from app.modules.workflows.registry import MANIFESTS, Manifest
 from app.modules.workflows.schemas import Issue, NodePosition, NodeV1, WorkflowV1
 from app.security.egress import decode_json
+from app.security.guardrails import model_text, outbound_has_protected_data
 
 CREDENTIAL = re.compile(r"\b(?:AQ\.|AIza)[A-Za-z0-9_-]{20,}|\baf_sa_[A-Za-z0-9_-]{20,}")
 CONTACT = re.compile(
@@ -71,7 +72,7 @@ def sanitize_goal(value: str) -> str:
     validate_credential_free(value)
     if CREDENTIAL.search(value) or contains_secret_markers({"goal": value}) or "\x00" in value:
         raise ValueError("Unsafe generation input")
-    return CONTACT.sub("[redacted reference]", value)
+    return model_text(CONTACT.sub("[redacted reference]", value))
 
 
 def config_hint(value: JsonValue) -> JsonValue:
@@ -203,6 +204,7 @@ def review(content: str, model: str) -> Review:
             encoded = safe_json(config)
             if (
                 contains_secret_markers(config)
+                or outbound_has_protected_data(config)
                 or CONTACT.search(encoded)
                 or CREDENTIAL.search(encoded)
             ):
@@ -238,6 +240,7 @@ def review(content: str, model: str) -> Review:
         )
     if (
         not nodes
+        or outbound_has_protected_data(proposal.name)
         or CONTACT.search(proposal.name)
         or CREDENTIAL.search(proposal.name)
         or contains_secret_markers({"name": proposal.name})

@@ -33,6 +33,7 @@ from app.modules.persistence.models import (
     KnowledgeThread,
 )
 from app.modules.runs.orchestrator import database_now
+from app.security.guardrails import model_text
 
 log = logging.getLogger("agentforge")
 MAX_ATTEMPTS = 3
@@ -125,7 +126,11 @@ def index(
         if not active():
             raise DependencyUnavailable("Ingestion lease lost")
         batch = pieces[offset : offset + 16]
-        vectors = deps.embedder.embed(job.organization, [piece.text for piece in batch])
+        try:
+            protected = [model_text(piece.text) for piece in batch]
+        except ValueError as exc:
+            raise Rejected("PROTECTED_CONTENT") from exc
+        vectors = deps.embedder.embed(job.organization, protected)
         try:
             indexed.extend(
                 (piece, vector_literal(vector))

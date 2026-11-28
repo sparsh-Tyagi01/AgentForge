@@ -20,6 +20,22 @@ from app.modules.nodes.contracts import NodeFault
 
 HTTP_READ = "http.request.read"
 MAX_RESPONSE_BYTES = 64 * 1024
+MAX_DNS_ANSWERS = 32
+FORBIDDEN_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa", ".onion")
+# Include platform addresses and transition ranges whose routing can be local
+# despite globally formatted addresses.
+SPECIAL_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "168.63.129.16/32",
+        "192.0.0.0/24",
+        "64:ff9b::/96",
+        "64:ff9b:1::/48",
+        "2001::/32",
+        "2002::/16",
+    )
+)
+UNSAFE_PATH_ESCAPE = re.compile(r"%(?![0-9a-f]{2})|%(?:0[0-9a-f]|1[0-9a-f]|7f|25|2f|5c)", re.I)
 HOSTNAME = re.compile(
     r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
     r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -38,8 +54,10 @@ def https_target(url: str) -> SplitResult:
             and not any(marker in url for marker in ("\\", "?", "#"))
             and target.hostname is not None
             and HOSTNAME.fullmatch(target.hostname)
+            and not target.hostname.endswith(FORBIDDEN_SUFFIXES)
             and target.netloc in {target.hostname, f"{target.hostname}:443"}
             and not target.path.startswith("//")
+            and not UNSAFE_PATH_ESCAPE.search(target.path)
         ):
             return target
     except ValueError:
@@ -69,12 +87,22 @@ async def resolve(host: str) -> Sequence[str]:
 
 
 def pinned_address(addresses: Sequence[str]) -> str:
+    if not 1 <= len(addresses) <= MAX_DNS_ANSWERS or any("%" in item for item in addresses):
+        raise NodeFault("EGRESS_DENIED")
     try:
         ips = [ipaddress.ip_address(address) for address in addresses]
     except ValueError as exc:
         raise NodeFault("EGRESS_DENIED") from exc
     # IPv4-only transport avoids IPv6 transition, synthesized and zone-address ambiguity.
-    if any(not ip.is_global or ip.is_multicast or ip.is_reserved for ip in ips):
+    if any(
+        not ip.is_global
+        or ip.is_multicast
+        or ip.is_reserved
+        or isinstance(ip, ipaddress.IPv6Address)
+        and ip.ipv4_mapped is not None
+        or any(ip.version == network.version and ip in network for network in SPECIAL_NETWORKS)
+        for ip in ips
+    ):
         raise NodeFault("EGRESS_DENIED")
     ipv4 = sorted({str(ip) for ip in ips if isinstance(ip, ipaddress.IPv4Address)})
     if not ipv4:
@@ -130,7 +158,8 @@ class PolicyHttpAction:
         target = https_target(url)
         host = target.netloc.removesuffix(":443")
         try:
-            ip = pinned_address(await self._resolver(host))
+            async with asyncio.timeout(2):
+                ip = pinned_address(await self._resolver(host))
             request = httpx.Request(
                 "GET",
                 f"https://{ip}{target.path or '/'}",
@@ -143,7 +172,7 @@ class PolicyHttpAction:
             # Use the transport directly to avoid ambient proxy, cookie, redirect and
             # request logging behavior from a higher-level HTTP client.
             transport = self._transport or httpx.AsyncHTTPTransport(trust_env=False, retries=0)
-            async with transport:
+            async with asyncio.timeout(4), transport:
                 response = await transport.handle_async_request(request)
                 try:
                     return await self._response_json(response)

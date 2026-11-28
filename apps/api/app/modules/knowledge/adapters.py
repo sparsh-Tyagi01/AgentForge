@@ -19,6 +19,7 @@ from app.core.config import Settings
 from app.core.contracts import Contract
 from app.modules.knowledge.contracts import MAX_BYTES, VECTOR_SIZE
 from app.security.egress import decode_json
+from app.security.guardrails import model_text
 
 
 class DependencyUnavailable(RuntimeError):
@@ -209,6 +210,9 @@ class LiteLLMEmbedder:
         if key is None or not 1 <= len(texts) <= 16 or any(not 1 <= len(s) <= 2000 for s in texts):
             raise DependencyUnavailable("Embedding configuration unavailable")
         try:
+            protected_inputs = [model_text(value) for value in texts]
+            if any(not value or len(value) > 2000 for value in protected_inputs):
+                raise ValueError("Invalid protected embedding input")
             with httpx.Client(trust_env=False, timeout=httpx.Timeout(5, connect=2)) as client:
                 with client.stream(
                     "POST",
@@ -220,7 +224,7 @@ class LiteLLMEmbedder:
                     },
                     json={
                         "model": settings.knowledge_embedding_model,
-                        "input": texts,
+                        "input": protected_inputs,
                         "dimensions": VECTOR_SIZE,
                         "encoding_format": "float",
                         "num_retries": 0,

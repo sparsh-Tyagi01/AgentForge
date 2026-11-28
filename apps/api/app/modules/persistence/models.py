@@ -1109,6 +1109,18 @@ class KnowledgeThread(TenantEntity, Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class GuardrailRate(Base):
+    __tablename__ = "guardrail_rates"
+    __table_args__ = (
+        CheckConstraint("bucket IN ('knowledge_search','generation','tool_dispatch')"),
+        CheckConstraint("used BETWEEN 1 AND 600"),
+    )
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    bucket: Mapped[str] = mapped_column(String(24), primary_key=True)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used: Mapped[int] = mapped_column(Integer)
+
+
 # Explicit registry for migrations, RLS and maintenance; identity audit remains the Stage 02 table.
 TENANT_TABLES = (
     Workflow,
@@ -1137,6 +1149,7 @@ TENANT_TABLES = (
     KnowledgeChunk,
     KnowledgeAnswer,
     KnowledgeThread,
+    GuardrailRate,
     OutboxEvent,
     IdempotencyRecord,
     RetentionPolicy,

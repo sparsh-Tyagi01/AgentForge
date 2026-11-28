@@ -39,6 +39,7 @@ from app.modules.knowledge.contracts import (
 )
 from app.modules.knowledge.jobs import purge_index
 from app.modules.knowledge.service import accessible, parse_text, retrieve
+from app.modules.lifecycle.service import tenant_context
 from app.modules.persistence.models import (
     AgentCheckpoint,
     KnowledgeAnswer,
@@ -59,7 +60,9 @@ from app.modules.workflows.lifecycle_routes import (
     save_key,
 )
 from app.modules.workflows.lifecycle_service import contains_secret_markers, digest_payload
+from app.security.guardrails import model_text
 from app.security.identity import DB, auth_settings
+from app.security.quota import admit_rate
 
 router = APIRouter(
     prefix="/organizations/{organization_id}/knowledge",
@@ -409,19 +412,38 @@ def remove(document_id: UUID, access: Editor, db: DB) -> Document:
     return view(row)
 
 
-@router.post("/search", dependencies=MUTATION, operation_id="searchKnowledge")
+@router.post(
+    "/search",
+    dependencies=MUTATION,
+    operation_id="searchKnowledge",
+    responses={429: {"model": ErrorResponse}},
+)
 def search(body: Search, access: Reader, db: DB, request: Request) -> list[Hit]:
     protected(body.query)
-    org = access.organization_id
-    settings, deps = capabilities(request, org)
     try:
-        (vector,) = deps.embedder.embed(org, [body.query])
+        query = model_text(body.query)
+    except ValueError as exc:
+        raise HTTPException(422) from exc
+    org = access.organization_id
+    settings = auth_settings(request)
+    if org not in settings.knowledge_keys:
+        raise HTTPException(503)
+    if not query.strip():
+        raise HTTPException(422)
+    if not admit_rate(db, org, "knowledge_search", settings.guardrail_search_per_minute):
+        raise HTTPException(429)
+    db.commit()
+    # Scope and active membership are checked again immediately before scoring.
+    tenant_context(db, org)
+    _, deps = capabilities(request, org)
+    try:
+        (vector,) = deps.embedder.embed(org, [query])
         return retrieve(
             db,
             org,
             access.actor.id,
             settings.knowledge_embedding_version,
-            body.query,
+            query,
             vector,
             body.document_ids,
             body.limit,

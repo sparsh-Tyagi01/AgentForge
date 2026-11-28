@@ -19,6 +19,7 @@ from app.modules.workflows.registry import (
     TransformConfig,
 )
 from app.security.egress import HttpAction, decode_json
+from app.security.guardrails import model_data
 
 Builtin = Callable[[Contract, NodeContext, datetime], Completed | Waiting]
 
@@ -125,4 +126,8 @@ class HttpExecutor:
         if self.action is None:
             raise NodeFault("UNAUTHORIZED")
         result = await self.action.get_json(ctx.organization_id, cast(HttpConfig, config).url)
+        try:
+            result = model_data(result)
+        except (ValueError, RecursionError) as exc:
+            raise NodeFault("INVALID_OUTPUT") from exc
         return Completed(outputs={"output": result})

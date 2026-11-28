@@ -410,4 +410,4 @@ def test_rollback_refuses_an_existing_s3_original(pg_identity, migration_databas
     )
     assert result.returncode != 0 and "knowledge data remains" in result.stderr
     with h.engine.connect() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0016_knowledge"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0017_guardrail_rates"

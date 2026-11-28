@@ -32,6 +32,7 @@ from app.modules.workflows.lifecycle_routes import (
 )
 from app.modules.workflows.lifecycle_service import digest_payload, workflow_detail
 from app.security.identity import DB, auth_settings, csrf, derive, now
+from app.security.quota import admit_rate
 
 router = APIRouter(tags=["workflow-generation"], route_class=WorkflowJSONRoute)
 BASE = "/organizations/{organization_id}/workflow-generations"
@@ -172,6 +173,8 @@ def generate(
         count >= settings.generation_requests_per_day
         or charged + held > settings.generation_spend_microusd_per_day * MICRO_TO_PICO
     ):
+        raise HTTPException(429)
+    if not admit_rate(db, org, "generation", settings.guardrail_generation_per_minute):
         raise HTTPException(429)
     row = WorkflowGeneration(
         organization_id=org,

@@ -16,6 +16,7 @@ from app.modules.inference.contracts import (
 )
 from app.modules.persistence.validation import validate_credential_free
 from app.security.egress import decode_json
+from app.security.guardrails import model_text
 
 PROMPTS: dict[tuple[Task, int], str] = {
     ("summarize", 1): "Summarize the source faithfully and concisely in the summary field.",
@@ -65,7 +66,7 @@ def prepare(task: Task, config: InferenceConfig, source: str) -> Prompt:
     keys = tuple(config.keys) if isinstance(config, SelectionConfig) else ()
     if not 1 <= len(source) <= 24000 or "\x00" in source:
         raise ValueError("Invalid source length")
-    validate_credential_free({"source": source})
+    source = model_text(source)
     fields: dict[str, JsonValue]
     if task == "summarize":
         fields = {"summary": {"type": "string"}}
@@ -90,6 +91,15 @@ def parse(task: Task, prompt: Prompt, content: str) -> dict[str, JsonValue]:
         and output.fields.keys() != set(prompt.keys)
     ):
         raise ValueError("Output must match the selection keys")
+    if isinstance(output, Summary):
+        output = Summary(summary=model_text(output.summary))
+    elif isinstance(output, Extraction):
+        output = Extraction(
+            fields={
+                key: model_text(value) if value is not None else None
+                for key, value in output.fields.items()
+            }
+        )
     data: dict[str, JsonValue] = output.model_dump(mode="json")
     validate_credential_free(data)
     return data

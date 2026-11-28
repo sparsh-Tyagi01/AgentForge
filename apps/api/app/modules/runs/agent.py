@@ -56,6 +56,8 @@ from app.modules.workflows.lifecycle_service import (
 )
 from app.modules.workflows.registry import GitHubConfig
 from app.security.egress import decode_json
+from app.security.guardrails import model_text
+from app.security.quota import admit_rate
 
 
 def failure(code: NodeError) -> State:
@@ -237,9 +239,20 @@ class Agent:
         if invalidated:
             raise NodeFault("UNAUTHORIZED", reason_code="KNOWLEDGE_NO_EVIDENCE")
 
+    def admit_search(self) -> bool:
+        with self.fenced() as (db, run, _, _):
+            return admit_rate(
+                db,
+                run.organization_id,
+                "knowledge_search",
+                self.settings.guardrail_search_per_minute,
+            )
+
     async def reason(self, state: State) -> State:
         embedding = None
         if self.config.knowledge_documents:
+            if not await asyncio.to_thread(self.admit_search):
+                return failure(NodeError(code="UNAUTHORIZED", reason_code="KNOWLEDGE_RATE_LIMIT"))
             try:
                 (embedding,) = await asyncio.to_thread(
                     LiteLLMEmbedder(self.settings).embed, self.message.organization_id, [self.task]
@@ -294,13 +307,16 @@ class Agent:
                 ):
                     raise ValueError
                 answer = GroundedAnswer(
-                    summary=grounded.summary,
+                    summary=model_text(grounded.summary),
                     citations=[allowed[item] for item in grounded.citations],
                 )
                 safe_json(answer.model_dump(mode="json"))
                 decision = Decision(action="finish", tool=None, summary="Grounded answer recorded.")
             else:
                 decision = Decision.model_validate(raw)
+                decision = Decision(
+                    action=decision.action, tool=decision.tool, summary=model_text(decision.summary)
+                )
             if (
                 decision.tool is not None
                 and decision.tool not in self.config.tools
@@ -442,6 +458,7 @@ async def execute_agent(
         return Failed(error=NodeError(code="INVALID_INPUT"))
     try:
         validate_credential_free(task)
+        task = model_text(task)
         if contains_secret_markers({"task": task}) or "\x00" in task:
             raise ValueError
     except ValueError:

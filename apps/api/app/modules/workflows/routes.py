@@ -25,6 +25,7 @@ from app.modules.workflows.registry import MANIFESTS, Manifest, NodeDescription,
 from app.modules.workflows.schemas import MAX_BODY_BYTES, CompilationResult, Issue, WorkflowV1
 from app.security.egress import HTTP_READ, host_allowed
 from app.security.identity import DB, Human, auth_settings, authorize, csrf, now
+from app.security.quota import tool_allowed
 
 KNOWN_FIELDS = frozenset(
     {
@@ -180,7 +181,13 @@ def compile_for_actor(
         if role not in {"owner", "admin"}:
             return False
         if manifest.capability == HTTP_READ:
-            return host_allowed(settings.http_egress_hosts, organization_id, connection_id)
+            return tool_allowed(
+                settings.guardrail_tool_allowlist, organization_id, HTTP_READ
+            ) and host_allowed(settings.http_egress_hosts, organization_id, connection_id)
+        if manifest.capability in SPECS and not tool_allowed(
+            settings.guardrail_tool_allowlist, organization_id, manifest.capability
+        ):
+            return False
         if manifest.capability == INFERENCE_CAPABILITY:
             return model_for(settings, organization_id, connection_id) is not None
         if manifest.capability == AGENT_CAPABILITY:
@@ -193,7 +200,9 @@ def compile_for_actor(
                 tenant_context(db, organization_id)
                 return accessible(db, organization_id, actor_id, UUID(binding_id))
             spec = SPECS.get(action)
-            if spec is None:
+            if spec is None or not tool_allowed(
+                settings.guardrail_tool_allowlist, organization_id, action
+            ):
                 return False
             tenant_context(db, organization_id)
             return (

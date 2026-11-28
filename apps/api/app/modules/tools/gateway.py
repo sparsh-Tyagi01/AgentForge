@@ -34,7 +34,9 @@ from app.modules.tools.contracts import ApprovalRequired, ToolPolicy, ToolPropos
 from app.modules.workflows.registry import REGISTRY, GitHubConfig, HttpConfig
 from app.modules.workflows.schemas import WorkflowV1
 from app.security.egress import HTTP_READ, HttpAction, host_allowed, https_target
+from app.security.guardrails import outbound_has_protected_data
 from app.security.identity import Principal
+from app.security.quota import admit_rate, tool_allowed
 
 POLICY_NAME = "agentforge.tool-gateway.v1"
 ADMIN_ROLES = {"owner", "admin"}
@@ -157,6 +159,7 @@ def audit_tool(
             {
                 "tool": tool,
                 "decision": decision,
+                "guardrail_version": "1",
                 "reason": reason,
                 "run_id": str(run.id),
                 "correlation_id": str(run.correlation_id or run.id),
@@ -258,6 +261,8 @@ def authorize_tool(
         )
     ):
         return deny("TOOL_CONTEXT_DENIED")
+    if not tool_allowed(settings.guardrail_tool_allowlist, run.organization_id, tool):
+        return deny("TOOL_ALLOWLIST_DENIED")
     config = {key: value for key, value in spec.config.items() if key != "input"}
     target: JsonObject = {
         "workflow_version_id": str(version.id),
@@ -314,6 +319,17 @@ def authorize_tool(
             )
     except (ValidationError, ValueError):
         return deny("INVALID_TOOL_REQUEST")
+    if writes:
+        try:
+            payload = {
+                key: value
+                for key, value in action.arguments.items()
+                if not isinstance(args, Draft) or key != "to"
+            }
+            if outbound_has_protected_data(payload):
+                return deny("TOOL_PROTECTED_DATA")
+        except (ValueError, RecursionError):
+            return deny("TOOL_PROTECTED_DATA")
     try:
         policy_row, policy = current_policy(db, run.organization_id)
     except ValidationError:
@@ -390,6 +406,14 @@ def authorize_tool(
             or role_for(db, run.organization_id, approval.approver_id) not in APPROVER_ROLES
         ):
             return deny("APPROVAL_INVALID")
+    if not admit_rate(
+        db,
+        run.organization_id,
+        "tool_dispatch",
+        settings.guardrail_tool_dispatches_per_minute,
+    ):
+        return deny("TOOL_RATE_LIMIT")
+    if approval is not None:
         approval.status, approval.consumed_at = "CONSUMED", at
     # With the run lock held, this marker fences duplicate/ambiguous deliveries. It commits
     # alongside approval consumption before the worker can issue a single request.

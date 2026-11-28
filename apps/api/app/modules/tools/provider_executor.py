@@ -12,6 +12,7 @@ from app.modules.integrations.vault import MissingCredential, VaultUnavailable, 
 from app.modules.nodes.contracts import Completed, NodeContext, NodeFault
 from app.modules.tools.gateway import ProviderPermit
 from app.modules.workflows.registry import GitHubConfig
+from app.security.guardrails import model_data
 
 
 @dataclass(slots=True)
@@ -55,4 +56,8 @@ class ProviderExecutor:
         ):
             raise NodeFault("UNAUTHORIZED")
         result = await ProviderClient().execute(permit.tool, permit.arguments, credential)
-        return Completed(outputs={"output": result})
+        try:
+            safe = model_data(result)
+        except (ValueError, RecursionError) as exc:
+            raise NodeFault("HTTP_INVALID_RESPONSE" if spec.write else "INVALID_OUTPUT") from exc
+        return Completed(outputs={"output": safe})

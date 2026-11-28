@@ -109,3 +109,5 @@ Stage 16 converts a natural-language description into an editable workflow draft
 Stage 17 adds a bounded LangGraph agent node with tool approval and PostgreSQL checkpoints. See the [agent API](docs/api/agents.md), [operations and rollback](docs/operations/agent-runtime.md), and [architecture decision](docs/architecture/adr/0011-bounded-agent-runtime.md).
 
 Stage 18 adds versioned knowledge ingestion, ACL-filtered retrieval, grounded agent answers, and private thread memory. See the [knowledge API](docs/api/knowledge.md), [deployment and rollback runbook](docs/operations/knowledge.md), and [architecture decision](docs/architecture/adr/0012-knowledge-memory-boundaries.md).
+
+Stage 19 adds deterministic guardrails, tenant admission quotas, and hardened HTTP egress. See the [threat model](docs/architecture/security-threat-model.md), [guardrail architecture](docs/architecture/adr/0013-guardrails-and-isolation.md), and [deployment and rollback runbook](docs/operations/guardrails.md).

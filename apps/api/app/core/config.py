@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.modules.inference.contracts import Model, ModelId, TenantBudget
-from app.security.egress import HOSTNAME
+from app.security.egress import HOSTNAME, HTTP_READ
 
 
 class GmailClientSettings(BaseModel):
@@ -73,6 +73,23 @@ class Settings(BaseSettings):
         ):
             raise ValueError("HTTP egress rules require exact lowercase DNS names")
         return rules
+
+    guardrail_search_per_minute: int = Field(default=60, ge=1, le=600)
+    guardrail_generation_per_minute: int = Field(default=12, ge=1, le=600)
+    guardrail_tool_dispatches_per_minute: int = Field(default=120, ge=1, le=600)
+    guardrail_tool_allowlist: dict[UUID, tuple[str, ...]] = Field(default_factory=dict)
+
+    @field_validator("guardrail_tool_allowlist")
+    @classmethod
+    def known_tools(cls, tenants: dict[UUID, tuple[str, ...]]) -> dict[UUID, tuple[str, ...]]:
+        from app.modules.integrations.actions.contracts import ACTIONS
+
+        allowed = {*ACTIONS, HTTP_READ}
+        if any(
+            len(set(items)) != len(items) or not set(items) <= allowed for items in tenants.values()
+        ):
+            raise ValueError("Tool allowlists require unique registered actions")
+        return tenants
 
     oidc_enabled: bool = False
     oidc_issuer: str = ""

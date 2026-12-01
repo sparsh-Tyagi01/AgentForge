@@ -14,7 +14,7 @@ from app.modules.identity.routes import IdempotencyKey, audit
 from app.modules.workflows.lifecycle_routes import MUTATION, Reader
 from app.security.identity import DB, auth_settings, digest
 
-router = APIRouter(tags=["governance"])
+router = APIRouter()
 
 
 class BillingLink(Contract):

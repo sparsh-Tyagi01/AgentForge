@@ -43,7 +43,7 @@ from app.security.identity import (
     random_token,
 )
 
-router = APIRouter(tags=["governance"], max_body_size=MAX_BODY)
+router = APIRouter(max_body_size=MAX_BODY)
 
 
 def mailbox_hash(request: Request, org: UUID, email: str) -> str:

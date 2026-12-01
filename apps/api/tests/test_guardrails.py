@@ -39,6 +39,9 @@ def test_redaction_preserves_normal_text_and_masks_recognized_pii():
         {"nested": {"refresh-token": "fixture"}},
         "Bearer " + "A" * 20,
         "AKIA" + "X" * 16,
+        "af_inv_" + "X" * 43,
+        "af_wk_" + "X" * 43,
+        "rk_test_" + "X" * 24,
         "AQ.\u200b" + "X" * 32,
     ],
 )

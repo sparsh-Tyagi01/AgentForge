@@ -50,9 +50,7 @@ from app.modules.workflows.registry import REGISTRY
 from app.modules.workflows.schemas import WorkflowV1
 from app.security.identity import DB, SESSION_COOKIE, digest, now, random_token
 
-router = APIRouter(
-    prefix="/organizations/{organization_id}", tags=["governance"], max_body_size=MAX_BODY
-)
+router = APIRouter(prefix="/organizations/{organization_id}", max_body_size=MAX_BODY)
 PORTABLE_NODES = frozenset(
     {
         "manual.trigger",

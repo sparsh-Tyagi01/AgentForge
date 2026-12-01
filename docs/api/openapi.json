@@ -6625,7 +6625,6 @@
         ],
         "summary": "Delete Account",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -8947,7 +8946,6 @@
         ],
         "summary": "Open Portal",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -11828,7 +11826,6 @@
         ],
         "summary": "Invitations",
         "tags": [
-          "governance",
           "governance"
         ]
       },
@@ -12004,7 +12001,6 @@
         ],
         "summary": "Issue",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -12170,7 +12166,6 @@
         ],
         "summary": "Accept",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -12336,7 +12331,6 @@
         ],
         "summary": "Revoke Invite",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -18849,7 +18843,6 @@
         ],
         "summary": "Keys",
         "tags": [
-          "governance",
           "governance"
         ]
       },
@@ -19025,7 +19018,6 @@
         ],
         "summary": "Issue Key",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -19191,7 +19183,6 @@
         ],
         "summary": "Revoke Key",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -19351,7 +19342,6 @@
         ],
         "summary": "List Assets",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -19517,7 +19507,6 @@
         ],
         "summary": "Revoke Asset",
         "tags": [
-          "governance",
           "governance"
         ]
       },
@@ -19647,7 +19636,6 @@
         ],
         "summary": "Read",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -19835,7 +19823,6 @@
         ],
         "summary": "Instantiate",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -20726,7 +20713,6 @@
         ],
         "summary": "Share",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -20904,7 +20890,6 @@
         ],
         "summary": "Template",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -21392,7 +21377,6 @@
         ],
         "summary": "Clone",
         "tags": [
-          "governance",
           "governance"
         ]
       }
@@ -24004,7 +23988,6 @@
         ],
         "summary": "Use Key",
         "tags": [
-          "governance",
           "governance"
         ]
       }

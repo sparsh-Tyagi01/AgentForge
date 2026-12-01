@@ -3,7 +3,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState, type FormEvent } from "react";
+import { Fragment, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, uuid, type Session } from "./api";
 import { EvaluationDashboard } from "../evaluations/dashboard";
 import { AcceptInvitation, Collaboration } from "../governance/collaboration";
@@ -91,10 +91,10 @@ function Organizations({ session, requested, workflowId, mode, version }: {
     if (mode === "evaluations") return <EvaluationDashboard key={org} org={org} user={session.user.id} showSpend={releasable} />;
     if (context.error) return <Alert error={context.error} retry={() => void context.refetch()} />;
     if (!context.data) return <p className="loading" role="status">Loading workspace…</p>;
-    if (!workflowId) return <>
-      <WorkflowList key={org} org={org} session={session} canEdit={editable} canGenerate={releasable} />
-      <Collaboration key={org} org={org} role={context.data.role} session={session} />
-    </>;
+    if (!workflowId) return <Fragment key={org}>
+      <WorkflowList org={org} session={session} canEdit={editable} canGenerate={releasable} />
+      <Collaboration org={org} role={context.data.role} session={session} />
+    </Fragment>;
     if (!uuid.test(workflowId)) return <Alert error={new ApiError(404)} />;
     if (workflow.error) return <Alert error={workflow.error} retry={() => void workflow.refetch()} />;
     if (!workflow.data) return <p className="loading" role="status">Loading workflow…</p>;

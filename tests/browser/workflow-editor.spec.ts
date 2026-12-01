@@ -282,3 +282,37 @@ test("reuses a published template and limits collaboration actions for viewers",
     await viewer.close();
   }
 });
+
+test("resets both library panels when switching organizations", async ({ page }) => {
+  const duplicateKeys: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().includes("Encountered two children with the same key")) {
+      duplicateKeys.push(message.text());
+    }
+  });
+  await signIn(page);
+  const { csrf_token } = await (await page.request.get("/api/v1/auth/me")).json();
+  const created = await page.request.post("/api/v1/organizations", {
+    headers: { Origin: origin, "X-CSRF-Token": csrf_token, "Idempotency-Key": crypto.randomUUID() },
+    data: { name: "Organization switch test" },
+  });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  await page.reload();
+  const selector = page.getByRole("combobox", { name: "Organization" });
+
+  await page.getByRole("button", { name: "New workflow", exact: true }).click();
+  await page.getByLabel("Workflow name").fill("Unsaved name");
+  await page.getByText("Collaboration", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Approval inbox" })).toBeVisible();
+
+  for (const organization of [id, fixture().organization]) {
+    await selector.selectOption(organization);
+    await expect(page).toHaveURL(new RegExp(`org=${organization}$`));
+    await expect(page.getByRole("button", { name: "New workflow", exact: true })).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByLabel("Workflow name")).toHaveCount(0);
+    await expect(page.locator("#collaboration")).toHaveJSProperty("open", false);
+  }
+
+  expect(duplicateKeys).toEqual([]);
+});

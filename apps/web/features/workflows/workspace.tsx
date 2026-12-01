@@ -65,7 +65,7 @@ function Organizations({ session, requested, workflowId, mode, version }: {
   const rows = organizations.data?.pages.flat() ?? [];
   const org = requested && uuid.test(requested) ? requested : requested ? undefined : rows[0]?.id;
   const context = useQuery({ queryKey: ["editor-context", session.user.id, org],
-    queryFn: () => api.context(org!), enabled: Boolean(org && mode !== "evaluations") });
+    queryFn: () => api.context(org!), enabled: Boolean(org) });
   const workflow = useQuery({ queryKey: ["workflow", session.user.id, org, workflowId],
     queryFn: () => api.workflow(org!, workflowId!), enabled: Boolean(org && workflowId && uuid.test(workflowId)) });
   const role = context.data?.role;
@@ -84,7 +84,7 @@ function Organizations({ session, requested, workflowId, mode, version }: {
     if (organizations.isError) return <Alert error={organizations.error} retry={() => void organizations.refetch()} />;
     if (requested && !org) return <section className="welcome"><h1>Invalid organization</h1><Link href="/workflows">Choose an organization</Link></section>;
     if (!org) return <NewOrganization session={session} />;
-    if (mode === "evaluations") return <EvaluationDashboard key={org} org={org} user={session.user.id} />;
+    if (mode === "evaluations") return <EvaluationDashboard key={org} org={org} user={session.user.id} showSpend={releasable} />;
     if (context.error) return <Alert error={context.error} retry={() => void context.refetch()} />;
     if (!context.data) return <p className="loading" role="status">Loading workspace…</p>;
     if (!workflowId) return <WorkflowList key={org} org={org} session={session} canEdit={editable} canGenerate={releasable} />;

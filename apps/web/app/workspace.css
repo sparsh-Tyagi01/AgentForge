@@ -214,3 +214,8 @@ label { display: grid; gap: 5px; font-weight: 650; }
   .eval-case-detail dl { grid-template-columns: 1fr; gap: 3px; }
   .eval-case-detail dd + dt { margin-top: 7px; }
 }
+
+.eval-navigation { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px; }
+.eval-navigation button[aria-pressed=true] { border-color: #c8b9e9; color: var(--primary); background: var(--lavender); }
+.eval-spend-table tbody td { width: auto; }
+.eval-spend-empty { color: var(--muted); margin: 0 16px 16px; }

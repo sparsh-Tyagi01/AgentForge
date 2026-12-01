@@ -307,7 +307,7 @@ async def attempt(
             False,
         )
     meter = completion.usage
-    amount = cost(model, meter.prompt_tokens, meter.completion_tokens)
+    amount = cost(model, meter.prompt_tokens, meter.completion_tokens, cached=meter.cached)
     if (
         meter.prompt_tokens > model.max_input_tokens
         or meter.completion_tokens > model.max_output_tokens

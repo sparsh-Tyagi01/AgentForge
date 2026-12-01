@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "inference-routing",
+  "version": "v1",
+  "minimum_pass_rate": 1.0,
+  "cases": [
+    {"kind": "workflow", "key": "opened", "tier": "component", "terminal": "COMPLETED",
+     "outputs": [{"node": "inference", "path": ["output", "label"], "equals": "open"}]},
+    {"kind": "workflow", "key": "closed", "tier": "component", "terminal": "COMPLETED",
+     "outputs": [{"node": "inference", "path": ["output", "label"], "equals": "closed"}]},
+    {"kind": "workflow", "key": "reopened", "tier": "component", "terminal": "COMPLETED",
+     "outputs": [{"node": "inference", "path": ["output", "label"], "equals": "open"}]}
+  ]
+}

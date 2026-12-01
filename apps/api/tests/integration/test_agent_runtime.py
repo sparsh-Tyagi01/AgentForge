@@ -261,5 +261,6 @@ def test_rollback_refuses_an_existing_agent_version(pg_identity, migration_datab
     assert "preserve checkpoint and inference provenance" in result.stderr
     with h.engine.connect() as db:
         assert (
-            db.scalar(text("SELECT version_num FROM alembic_version")) == "0018_evaluation_reviews"
+            db.scalar(text("SELECT version_num FROM alembic_version"))
+            == "0019_inference_exact_cache"
         )

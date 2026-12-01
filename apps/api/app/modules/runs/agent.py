@@ -32,7 +32,7 @@ from app.modules.inference.contracts import Outcome
 from app.modules.inference.prompts import Prompt
 from app.modules.knowledge.adapters import DependencyUnavailable, LiteLLMEmbedder
 from app.modules.knowledge.contracts import MAX_PROMPT_HITS, Citation, GroundedAnswer, Hit
-from app.modules.knowledge.service import accessible, evidence, retrieve
+from app.modules.knowledge.service import accessible, distinct_evidence, evidence, retrieve
 from app.modules.nodes.contracts import Completed, Failed, NodeError, NodeFault, NodeResult
 from app.modules.persistence.models import (
     AgentCheckpoint,
@@ -170,6 +170,9 @@ class Agent:
                 )
                 if not hits:
                     return NodeError(code="UNAUTHORIZED", reason_code="KNOWLEDGE_NO_EVIDENCE"), []
+                options = self.settings.inference_optimization.get(run.organization_id)
+                if options is not None and options.compress_grounded_context:
+                    hits = distinct_evidence(hits)
                 data["untrusted_evidence"] = evidence(hits)
                 schema = GroundedDecision.model_json_schema()
                 guard += (

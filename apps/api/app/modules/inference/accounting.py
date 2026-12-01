@@ -1,6 +1,6 @@
 """PostgreSQL authority for request, token and spend reservations."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
 from uuid import UUID
@@ -13,9 +13,11 @@ from sqlalchemy.sql import ColumnElement
 from app.core.config import Settings
 from app.modules.identity.models import Organization
 from app.modules.identity.routes import audit
+from app.modules.inference.cache import key_for, lookup
 from app.modules.inference.client import Meter
 from app.modules.inference.contracts import InferenceConfig, InferenceTask, Model, Outcome, Task
 from app.modules.inference.prompts import Prompt, prepare
+from app.modules.inference.routing import approved_route
 from app.modules.nodes.contracts import JsonObject, NodeError
 from app.modules.persistence.models import InferenceCall, NodeAttempt, UsageEvent, WorkflowRun
 from app.security.identity import Principal
@@ -34,6 +36,10 @@ class Permit:
     task: InferenceTask
     prompt: Prompt
     prompt_version: int
+    requested_model: str | None = None
+    cache_key: str | None = None
+    cache_ttl: int = 0
+    cached_label: str | None = None
 
 
 def model_for(settings: Settings, org: UUID, alias: str) -> Model | None:
@@ -43,10 +49,16 @@ def model_for(settings: Settings, org: UUID, alias: str) -> Model | None:
     return settings.litellm_models.get(alias)
 
 
-def cost(model: Model, inputs: int, outputs: int) -> int:
-    # USD micro per million yields exact USD picodollars per token. Charge cached
-    # input at the same rate in this version, including in the budget reservation.
-    return inputs * model.input_microusd_per_million + outputs * model.output_microusd_per_million
+def cost(model: Model, inputs: int, outputs: int, *, cached: int = 0) -> int:
+    # Reservations assume full-price input. Settlement applies verified provider cache accounting.
+    price = model.cached_input_microusd_per_million
+    discount = cached * (model.input_microusd_per_million - price) if price is not None else 0
+    return (
+        inputs * model.input_microusd_per_million
+        + outputs * model.output_microusd_per_million
+        + model.provider_fee_picos
+        - discount
+    )
 
 
 def usd(picos: int) -> Decimal:
@@ -129,6 +141,9 @@ def reserve(
     config: JsonObject,
     source: object,
     at: datetime,
+    *,
+    role: str | None = None,
+    node_id: str = "",
 ) -> Permit | NodeError:
     """Reserve while the caller holds organization then run locks."""
     if type(source) is not str:
@@ -138,17 +153,93 @@ def reserve(
         prompt = prepare(task, choice, source)
     except (ValidationError, ValueError, KeyError, RecursionError):
         return NodeError(code="INVALID_INPUT", reason_code="LLM_INPUT")
-    return reserve_prompt(
+    org = run.organization_id
+    alias = choice.model
+    primary = model_for(settings, org, alias)
+    options = settings.inference_optimization.get(org)
+    cache_key = None
+    if primary is not None and options is not None and org in settings.litellm_keys:
+        for rule in options.routes:
+            if (rule.task, rule.requested) != (task, alias):
+                continue
+            candidate = model_for(settings, org, rule.candidate)
+            if (
+                candidate is not None
+                and cost(candidate, candidate.max_input_tokens, candidate.max_output_tokens)
+                <= cost(primary, primary.max_input_tokens, primary.max_output_tokens)
+                and prompt.estimated_tokens() <= candidate.max_input_tokens
+                and not circuit_open(db, org, rule.candidate, at)
+                and approved_route(
+                    db, org, rule, primary, candidate, choice.prompt_version, prompt.keys, at
+                )
+            ):
+                alias, primary = rule.candidate, candidate
+            break
+        if task == "classify" and role is not None:
+            cache_key = key_for(
+                settings,
+                options,
+                run,
+                node_id,
+                role,
+                alias,
+                primary,
+                prompt,
+                choice.prompt_version,
+                source,
+            )
+            if cache_key is not None:
+                cached = lookup(
+                    db,
+                    org,
+                    cache_key,
+                    at,
+                    options.exact_classification_ttl_seconds,
+                    prompt.keys,
+                )
+                if cached is not None:
+                    db.add(
+                        UsageEvent(
+                            organization_id=org,
+                            run_id=run.id,
+                            call_key=f"exact-cache:{attempt.id}",
+                            model=alias,
+                            input_tokens=0,
+                            output_tokens=0,
+                            cost=Decimal(0),
+                            price_snapshot={"task": task, "prompt_version": choice.prompt_version},
+                        )
+                    )
+                    return Permit(
+                        attempt.id,
+                        org,
+                        alias,
+                        primary,
+                        task,
+                        prompt,
+                        choice.prompt_version,
+                        requested_model=choice.model,
+                        cached_label=cached,
+                    )
+    reserved = reserve_prompt(
         db,
         settings,
         run,
         attempt,
         task,
-        choice.model,
+        alias,
         prompt,
         at,
         prompt_version=choice.prompt_version,
     )
+    if isinstance(reserved, Permit):
+        return replace(
+            reserved,
+            requested_model=choice.model,
+            cache_key=cache_key,
+            cache_ttl=options.exact_classification_ttl_seconds if options else 0,
+        )
+    return reserved
 
 
 def reserve_prompt(
@@ -175,6 +266,24 @@ def reserve_prompt(
     if circuit_open(db, org, model_id, at):
         return NodeError(code="HTTP_UNAVAILABLE", reason_code="LLM_CIRCUIT_OPEN")
     budget = settings.inference_tenants[org]
+    options = settings.inference_optimization.get(org)
+    if options is not None:
+        inflight = (
+            db.scalar(
+                select(func.count())
+                .select_from(InferenceCall)
+                .where(
+                    InferenceCall.organization_id == org,
+                    InferenceCall.status == "RESERVED",
+                    InferenceCall.created_at > at - STALE_RESERVATION,
+                )
+            )
+            or 0
+        )
+        if inflight >= options.max_inflight:
+            return NodeError(
+                code="HTTP_UNAVAILABLE", reason_code="LLM_CONCURRENCY_LIMIT", retryable=True
+            )
     midnight = at.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     daily = totals(db, org, InferenceCall.created_at >= midnight)
     per_run = totals(db, org, InferenceCall.run_id == run.id)
@@ -252,7 +361,10 @@ def settle(db: Session, permit: Permit, outcome: Outcome, usage: Meter | None) -
         row.status = "REPORTED"
         row.input_tokens, row.output_tokens = usage.prompt_tokens, usage.completion_tokens
         row.cached_tokens = usage.cached
-        row.actual_picos = cost(permit.model, usage.prompt_tokens, usage.completion_tokens)
+        row.actual_picos = cost(
+            permit.model, usage.prompt_tokens, usage.completion_tokens, cached=usage.cached
+        )
+        cached_price = permit.model.cached_input_microusd_per_million
         db.add(
             UsageEvent(
                 organization_id=row.organization_id,
@@ -265,7 +377,9 @@ def settle(db: Session, permit: Permit, outcome: Outcome, usage: Meter | None) -
                 price_snapshot={
                     "input_microusd_per_million": permit.model.input_microusd_per_million,
                     "output_microusd_per_million": permit.model.output_microusd_per_million,
-                    "cached_at_input_price": True,
+                    "cached_at_input_price": cached_price is None,
+                    "cached_input_microusd_per_million": cached_price,
+                    "provider_fee_picos": permit.model.provider_fee_picos,
                     "task": row.task,
                     "prompt_version": row.prompt_version,
                     "reported_picos": row.actual_picos,

@@ -1,7 +1,7 @@
 """Persistent ingestion and deletion queue. External work runs outside transactions."""
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import timedelta
 from time import sleep
@@ -107,10 +107,39 @@ def claim(db: Session, org: UUID) -> Job | None:
     return Job(row.id, org, lease, row.revision, row.object_version, row.sha256, row.size, deleting)
 
 
+def embedding_batches(
+    pieces: list[Chunk],
+    max_items: int,
+    max_bytes: int,
+) -> Iterator[tuple[list[Chunk], list[str]]]:
+    batch: list[Chunk] = []
+    protected: list[str] = []
+    size = 0
+    for piece in pieces:
+        try:
+            text = model_text(piece.text)
+        except ValueError as exc:
+            raise Rejected("PROTECTED_CONTENT") from exc
+        length = len(text.encode())
+        if not text or len(text) > 2000 or length > max_bytes:
+            raise Rejected("PROTECTED_CONTENT")
+        if batch and (len(batch) == max_items or size + length > max_bytes):
+            yield batch, protected
+            batch, protected, size = [], [], 0
+        batch.append(piece)
+        protected.append(text)
+        size += length
+    if batch:
+        yield batch, protected
+
+
 def index(
     deps: Dependencies,
     job: Job,
     active: Callable[[], bool],
+    *,
+    max_items: int = 16,
+    max_bytes: int = 64000,
 ) -> list[tuple[Chunk, str]]:
     if job.version is None:
         raise Rejected("MISSING_ORIGINAL")
@@ -122,19 +151,17 @@ def index(
     deps.scanner.scan(data)
     pieces = chunks(data)
     indexed: list[tuple[Chunk, str]] = []
-    for offset in range(0, len(pieces), 16):
+    for batch, protected in embedding_batches(pieces, max_items, max_bytes):
         if not active():
             raise DependencyUnavailable("Ingestion lease lost")
-        batch = pieces[offset : offset + 16]
+        unique = list(dict.fromkeys(protected))
+        vectors = deps.embedder.embed(job.organization, unique)
         try:
-            protected = [model_text(piece.text) for piece in batch]
-        except ValueError as exc:
-            raise Rejected("PROTECTED_CONTENT") from exc
-        vectors = deps.embedder.embed(job.organization, protected)
-        try:
+            encoded = {
+                item: vector_literal(vector) for item, vector in zip(unique, vectors, strict=True)
+            }
             indexed.extend(
-                (piece, vector_literal(vector))
-                for piece, vector in zip(batch, vectors, strict=True)
+                (piece, encoded[item]) for piece, item in zip(batch, protected, strict=True)
             )
         except ValueError as exc:
             raise DependencyUnavailable("Invalid embedding response") from exc
@@ -218,7 +245,15 @@ def active_lease(engine: Engine, job: Job) -> bool:
         )
 
 
-def run_one(engine: Engine, org: UUID, deps: Dependencies, model: str) -> bool:
+def run_one(
+    engine: Engine,
+    org: UUID,
+    deps: Dependencies,
+    model: str,
+    *,
+    max_items: int = 16,
+    max_bytes: int = 64000,
+) -> bool:
     with Session(engine) as db, db.begin():
         job = claim(db, org)
     if job is None:
@@ -230,7 +265,13 @@ def run_one(engine: Engine, org: UUID, deps: Dependencies, model: str) -> bool:
         if job.deleting:
             deps.store.delete(object_key(job.organization, job.id), job.version)
         else:
-            indexed = index(deps, job, lambda: active_lease(engine, job))
+            indexed = index(
+                deps,
+                job,
+                lambda: active_lease(engine, job),
+                max_items=max_items,
+                max_bytes=max_bytes,
+            )
     except Rejected as exc:
         error = str(exc)
     except DependencyUnavailable:
@@ -289,7 +330,15 @@ def run_forever(engine: Engine, settings: Settings, deps: Dependencies | None) -
                     purge_expired_threads(db, org)
                 if deps is not None:
                     worked = (
-                        run_one(engine, org, deps, settings.knowledge_embedding_version) or worked
+                        run_one(
+                            engine,
+                            org,
+                            deps,
+                            settings.knowledge_embedding_version,
+                            max_items=settings.knowledge_embedding_batch_items,
+                            max_bytes=settings.knowledge_embedding_batch_bytes,
+                        )
+                        or worked
                     )
             except SQLAlchemyError:
                 log.error("knowledge_job_transaction_failed", extra={"organization_id": org})

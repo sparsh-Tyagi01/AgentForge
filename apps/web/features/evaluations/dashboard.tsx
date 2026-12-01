@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type EvaluationMetrics, type EvaluationProportion, type EvaluationReport } from "../workflows/api";
 import { Alert } from "../workflows/shared";
+import { Spend } from "./spend";
 
 const pct = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
 const money = new Intl.NumberFormat("en", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
@@ -18,7 +19,18 @@ function Accuracy({ value }: { value: EvaluationProportion }) {
     {value.interval_95 && <small>95% CI {pct.format(value.interval_95.low)}–{pct.format(value.interval_95.high)}</small>}</>;
 }
 
-export function EvaluationDashboard({ org, user }: Scope) {
+export function EvaluationDashboard({ org, user, showSpend }: Scope & { showSpend: boolean }) {
+  const [view, setView] = useState<"runs" | "spend">("runs");
+  return <>
+    {showSpend && <div className="eval-navigation" role="group" aria-label="Evaluation views">
+      <button className="button small" aria-pressed={view === "runs"} onClick={() => setView("runs")}>Evaluation runs</button>
+      <button className="button small" aria-pressed={view === "spend"} onClick={() => setView("spend")}>Inference spend</button>
+    </div>}
+    {showSpend && view === "spend" ? <Spend org={org} user={user} /> : <Datasets org={org} user={user} />}
+  </>;
+}
+
+function Datasets({ org, user }: Scope) {
   const [selected, select] = useState("");
   const query = useInfiniteQuery({
     queryKey: ["evaluation-datasets", user, org], initialPageParam: 0,

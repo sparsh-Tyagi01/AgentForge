@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.modules.inference.contracts import Model, ModelId, TenantBudget
+from app.modules.inference.contracts import Model, ModelId, Optimization, TenantBudget
 from app.security.egress import HOSTNAME, HTTP_READ
 
 
@@ -110,6 +110,10 @@ class Settings(BaseSettings):
     litellm_origin: str = ""
     litellm_models: dict[ModelId, Model] = Field(default_factory=dict, max_length=32)
     inference_tenants: dict[UUID, TenantBudget] = Field(default_factory=dict)
+    inference_cache_secret: SecretStr | None = None
+    inference_optimization: dict[UUID, Optimization] = Field(default_factory=dict)
+    knowledge_embedding_batch_items: int = Field(default=16, ge=1, le=16)
+    knowledge_embedding_batch_bytes: int = Field(default=64000, ge=8000, le=128000)
     litellm_keys: dict[UUID, SecretStr] = Field(default_factory=dict)
 
     knowledge_bucket: str = ""
@@ -225,6 +229,33 @@ class Settings(BaseSettings):
             )
         ):
             raise ValueError("Invalid inference model, tenant or virtual key configuration")
+        if self.inference_cache_secret is not None:
+            cache_secret = self.inference_cache_secret.get_secret_value()
+            if (
+                len(cache_secret.encode()) < 32
+                or cache_secret in distinct_keys
+                or (
+                    self.auth_secret is not None
+                    and cache_secret == self.auth_secret.get_secret_value()
+                )
+            ):
+                raise ValueError("Use a dedicated, high-entropy inference cache secret")
+        for org, optimization in self.inference_optimization.items():
+            tenant = self.inference_tenants.get(org)
+            if tenant is None:
+                raise ValueError("Inference optimization requires a configured tenant")
+            for rule in optimization.routes:
+                if not {rule.requested, rule.candidate} <= set(tenant.models):
+                    raise ValueError("Routing requires two allowed models")
+                primary, candidate = (
+                    self.litellm_models[rule.requested],
+                    self.litellm_models[rule.candidate],
+                )
+                if (
+                    primary.routing_boundary is None
+                    or primary.routing_boundary != candidate.routing_boundary
+                ):
+                    raise ValueError("Routed models require an identical deployment boundary")
         return self
 
     @model_validator(mode="after")

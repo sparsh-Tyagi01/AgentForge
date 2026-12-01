@@ -1,13 +1,20 @@
 """Expose tenant-scoped model metadata and redacted usage."""
 
+from datetime import UTC, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.modules.inference.accounting import STALE_RESERVATION, model_for, totals, usd
-from app.modules.inference.contracts import CallOutput, InferenceUsage, ModelOutput
-from app.modules.persistence.models import InferenceCall, WorkflowRun
+from app.modules.inference.contracts import (
+    CallOutput,
+    InferenceSpend,
+    InferenceUsage,
+    ModelOutput,
+    SpendModel,
+)
+from app.modules.persistence.models import InferenceCall, UsageEvent, WorkflowRun
 from app.modules.workflows.lifecycle_routes import Publisher
 from app.security.identity import DB, auth_settings, now
 
@@ -90,4 +97,95 @@ def usage(run_id: UUID, access: Publisher, db: DB) -> InferenceUsage:
     )
     return InferenceUsage(
         calls=tuple(output(row) for row in rows), budget_tokens=tokens, budget_cost_usd=usd(picos)
+    )
+
+
+@router.get("/inference/spend", operation_id="readInferenceSpend")
+def spend(access: Publisher, db: DB, request: Request) -> InferenceSpend:
+    org = access.organization_id
+    budget = auth_settings(request).inference_tenants.get(org)
+    if budget is None:
+        raise HTTPException(404)
+    start = now().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    end = start + timedelta(days=1)
+    period = (
+        InferenceCall.created_at >= start,
+        InferenceCall.created_at < end,
+    )
+    requests_today, tokens, picos = totals(
+        db,
+        org,
+        InferenceCall.created_at >= start,
+    )  # Admission accounts against the same UTC day.
+    cache = dict(
+        db.execute(
+            select(UsageEvent.model, func.count())
+            .where(
+                UsageEvent.organization_id == org,
+                UsageEvent.created_at >= start,
+                UsageEvent.created_at < end,
+                UsageEvent.call_key.like("exact-cache:%"),
+            )
+            .group_by(UsageEvent.model)
+            .order_by(UsageEvent.model)
+            .limit(128)
+        ).all()
+    )
+    models = []
+    for alias, requests, cost, uncertain, input_tokens, output_tokens, cached in db.execute(
+        select(
+            InferenceCall.model,
+            func.count(),
+            func.sum(func.coalesce(InferenceCall.actual_picos, InferenceCall.reserved_picos)),
+            func.count().filter(
+                (InferenceCall.status == "UNCERTAIN")
+                | (
+                    (InferenceCall.status == "RESERVED")
+                    & (InferenceCall.created_at <= now() - STALE_RESERVATION)
+                ),
+            ),
+            func.coalesce(func.sum(InferenceCall.input_tokens), 0),
+            func.coalesce(func.sum(InferenceCall.output_tokens), 0),
+            func.coalesce(func.sum(InferenceCall.cached_tokens), 0),
+        )
+        .where(InferenceCall.organization_id == org, *period)
+        .group_by(InferenceCall.model)
+        .order_by(InferenceCall.model)
+        .limit(128)
+    ):
+        models.append(
+            SpendModel(
+                model=alias,
+                provider_requests=requests,
+                reserved_or_charged_usd=usd(int(cost)),
+                uncertain_requests=uncertain,
+                input_tokens=input_tokens or 0,
+                output_tokens=output_tokens or 0,
+                provider_cached_tokens=cached or 0,
+                exact_cache_hits=cache.pop(alias, 0),
+            )
+        )
+    models.extend(
+        SpendModel(
+            model=alias,
+            provider_requests=0,
+            reserved_or_charged_usd=usd(0),
+            uncertain_requests=0,
+            input_tokens=0,
+            output_tokens=0,
+            provider_cached_tokens=0,
+            exact_cache_hits=hits,
+        )
+        for alias, hits in cache.items()
+    )
+    return InferenceSpend(
+        window_start=start,
+        window_end=end,
+        request_limit=budget.requests_per_day,
+        token_limit=budget.tokens_per_day,
+        spend_limit_usd=usd(budget.spend_microusd_per_day * 10**6),
+        accounted_requests=requests_today,
+        accounted_tokens=tokens,
+        accounted_usd=usd(picos),
+        models=models,
     )

@@ -1139,6 +1139,22 @@ class KnowledgeThread(TenantEntity, Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class InferenceCache(Base):
+    __tablename__ = "inference_exact_cache"
+    __table_args__ = (
+        Index("ix_inference_cache_created", "organization_id", "created_at"),
+        CheckConstraint("expires_at > created_at"),
+        CheckConstraint("key ~ '^[a-f0-9]{64}$' AND label ~ '^[a-z][a-z0-9_]{0,31}$'").ddl_if(
+            dialect="postgresql"
+        ),
+    )
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    label: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class GuardrailRate(Base):
     __tablename__ = "guardrail_rates"
     __table_args__ = (
@@ -1181,6 +1197,7 @@ TENANT_TABLES = (
     KnowledgeAnswer,
     KnowledgeThread,
     GuardrailRate,
+    InferenceCache,
     OutboxEvent,
     IdempotencyRecord,
     RetentionPolicy,

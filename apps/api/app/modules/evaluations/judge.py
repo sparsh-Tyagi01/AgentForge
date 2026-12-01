@@ -106,7 +106,7 @@ async def assess(
         if response.model != model.response_model:
             raise ValueError
         meter = response.usage
-        charged = cost(model, meter.prompt_tokens, meter.completion_tokens)
+        charged = cost(model, meter.prompt_tokens, meter.completion_tokens, cached=meter.cached)
         if (
             meter.prompt_tokens > model.max_input_tokens
             or meter.completion_tokens > model.max_output_tokens

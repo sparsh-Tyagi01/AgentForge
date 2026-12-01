@@ -172,7 +172,17 @@ def claim(
     if manifest.capability == INFERENCE_CAPABILITY and settings is not None and allowed:
         task = NODE_TASKS[spec.type]
         inference = reserve(
-            db, settings, run, attempt, task, CONFIGS[task], config, ctx.inputs.get("input"), at
+            db,
+            settings,
+            run,
+            attempt,
+            task,
+            CONFIGS[task],
+            config,
+            ctx.inputs.get("input"),
+            at,
+            role=role,
+            node_id=node.node_id,
         )
         if isinstance(inference, InferencePermit):
             permit = inference

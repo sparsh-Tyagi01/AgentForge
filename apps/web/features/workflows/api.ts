@@ -15,6 +15,7 @@ export type Session = Schema<"SessionOutput">;
 export type Run = Schema<"RunDetail">;
 export type Generation = Schema<"GenerationResult">;
 export type EvaluationReport = Schema<"EvaluationReport">;
+export type InferenceSpend = Schema<"InferenceSpend">;
 export type EvaluationMetrics = Schema<"Metrics">;
 export type EvaluationProportion = Schema<"Proportion">;
 
@@ -97,6 +98,8 @@ const workflows = (id: string) => `${org(id)}/workflows`;
 const workflow = (organization: string, id: string) => `${workflows(organization)}/${encodeURIComponent(id)}`;
 
 export const api = {
+  inferenceSpend: (organization: string) => request<InferenceSpend>(
+    `${org(organization)}/inference/spend`),
   session: () => request<Session>("/auth/me"),
   datasets: (organization: string, offset = 0) => request<Schema<"DatasetSummary">[]>(
     `${evaluationDatasets(organization)}?offset=${offset}`),

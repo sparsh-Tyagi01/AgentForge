@@ -142,6 +142,14 @@ def retrieve(
     ]
 
 
+def distinct_evidence(hits: list[Hit]) -> list[Hit]:
+    # Keep the first ranked citation for each identical redacted excerpt.
+    unique: dict[str, Hit] = {}
+    for hit in hits:
+        unique.setdefault(model_text(hit.text), hit)
+    return list(unique.values())
+
+
 def evidence(hits: list[Hit]) -> list[JsonValue]:
     return [
         {"id": f"K{index}", "text": model_text(hit.text)} for index, hit in enumerate(hits, start=1)

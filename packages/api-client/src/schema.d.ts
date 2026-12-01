@@ -485,6 +485,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization_id}/inference/spend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Spend */
+        get: operations["readInferenceSpend"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization_id}/knowledge/documents": {
         parameters: {
             query?: never;
@@ -2280,6 +2297,33 @@ export interface components {
              */
             tier: "component" | "adversarial";
         };
+        /** InferenceSpend */
+        InferenceSpend: {
+            /** Accounted Requests */
+            accounted_requests: number;
+            /** Accounted Tokens */
+            accounted_tokens: number;
+            /** Accounted Usd */
+            accounted_usd: string;
+            /** Models */
+            models: components["schemas"]["SpendModel"][];
+            /** Request Limit */
+            request_limit: number;
+            /** Spend Limit Usd */
+            spend_limit_usd: string;
+            /** Token Limit */
+            token_limit: number;
+            /**
+             * Window End
+             * Format: date-time
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
+        };
         /** InferenceUsage */
         InferenceUsage: {
             /** Budget Cost Usd */
@@ -3038,6 +3082,25 @@ export interface components {
              * @default 1800
              */
             timeout_seconds: number;
+        };
+        /** SpendModel */
+        SpendModel: {
+            /** Exact Cache Hits */
+            exact_cache_hits: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Model */
+            model: string;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Provider Cached Tokens */
+            provider_cached_tokens: number;
+            /** Provider Requests */
+            provider_requests: number;
+            /** Reserved Or Charged Usd */
+            reserved_or_charged_usd: string;
+            /** Uncertain Requests */
+            uncertain_requests: number;
         };
         /** StartEvaluation */
         StartEvaluation: {
@@ -6506,6 +6569,91 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelOutput"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readInferenceSpend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceSpend"];
                 };
             };
             /** @description Unauthorized */

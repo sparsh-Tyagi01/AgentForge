@@ -46,9 +46,12 @@ jobs:
           . ./.env
           set +a
           export AGENTFORGE_EVALUATION_REPORT_PATH=/tmp/agentforge-workflow-evaluation.json
+          export AGENTFORGE_OPTIMIZATION_REPORT_PATH=/tmp/agentforge-routing-ab.json
           make integration
           test -s "$AGENTFORGE_EVALUATION_REPORT_PATH"
           cat "$AGENTFORGE_EVALUATION_REPORT_PATH"
+          test -s "$AGENTFORGE_OPTIMIZATION_REPORT_PATH"
+          cat "$AGENTFORGE_OPTIMIZATION_REPORT_PATH"
       - name: Install browser test runtime
         run: npx playwright install --with-deps chromium
       - name: Verify the workflow editor in Chromium

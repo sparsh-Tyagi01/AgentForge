@@ -229,3 +229,23 @@ test("compares persisted evaluations with provenance and confidence at desktop a
     await page.screenshot({ path: info.outputPath(`evaluation-${width}.png`), fullPage: true });
   }
 });
+
+test("shows the authorized UTC spend view and denies viewer requests", async ({ page }) => {
+  await signIn(page);
+  await page.getByRole("link", { name: "Evaluations" }).click();
+  await page.getByRole("button", { name: "Inference spend" }).click();
+  await expect(page.getByRole("heading", { name: "Inference spend" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Daily budget" })).toBeVisible();
+  await expect(page.getByText("No inference recorded in this UTC day.")).toBeVisible();
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 850 });
+    expect((await new AxeBuilder({ page }).include("#workspace-main").analyze()).violations).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  }
+  await signIn(page, "viewer");
+  await page.getByRole("link", { name: "Evaluations" }).click();
+  await expect(page.getByRole("heading", { name: "Evaluations", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Inference spend" })).toHaveCount(0);
+  const result = await page.request.get(`/api/v1/organizations/${fixture().organization}/inference/spend`);
+  expect(result.status()).toBe(403);
+});

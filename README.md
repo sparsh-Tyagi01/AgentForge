@@ -113,3 +113,5 @@ Stage 18 adds versioned knowledge ingestion, ACL-filtered retrieval, grounded ag
 Stage 19 adds deterministic guardrails, tenant admission quotas, and hardened HTTP egress. See the [threat model](docs/architecture/security-threat-model.md), [guardrail architecture](docs/architecture/adr/0013-guardrails-and-isolation.md), and [deployment and rollback runbook](docs/operations/guardrails.md).
 
 Stage 20 adds reproducible regression reports and an evaluation comparison dashboard. Run the component gate with `make evaluations`. See the [evaluation API](docs/api/evaluations.md) and [operations guide](docs/operations/evaluations.md).
+
+Stage 21 adds opt-in evidence-based routing, exact inference caching, and a daily spend view under **Evaluations**. See the [optimization runbook](docs/operations/inference-optimization.md).

@@ -4,14 +4,15 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, uuid, type Draft, type Manifest, type Release, type Session, type Workflow } from "./api";
+import { ReleaseCollaboration } from "../governance/collaboration";
 import { Canvas } from "./canvas";
 import { getManifest, readGraph, titleFor } from "./graph";
 import { Icon } from "./icons";
 import { ConfigForm } from "./inspector";
 import { Alert, workspaceHref } from "./shared";
 
-export function Versions({ org, workflow, version, session, manifest, canRun }: {
-  org: string; workflow: Workflow; version?: string; session: Session; manifest: Manifest[]; canRun: boolean;
+export function Versions({ org, workflow, version, session, manifest, canRun, canPublish }: {
+  org: string; workflow: Workflow; version?: string; session: Session; manifest: Manifest[]; canRun: boolean; canPublish: boolean;
 }) {
   const history = useInfiniteQuery({
     queryKey: ["versions", session.user.id, org, workflow.id], initialPageParam: 0,
@@ -53,7 +54,7 @@ export function Versions({ org, workflow, version, session, manifest, canRun }: 
         release.error ? <Alert error={release.error} retry={() => void release.refetch()} /> :
         release.data && !graph ? <p className="feedback error" role="alert">This version contains an unsupported graph.</p> :
         release.data && graph ? <ReleaseCanvas key={release.data.id} org={org}
-          release={release.data} graph={graph} catalog={manifest} canRun={canRun} session={session} /> :
+          release={release.data} graph={graph} catalog={manifest} canRun={canRun} canPublish={canPublish} session={session} /> :
         selected ? <p className="loading" role="status">Loading version…</p> :
         <section className="empty"><span className="welcome-icon"><Icon name="flow" /></span>
           <h2>No version selected</h2><Link className="button" href={workspaceHref(org, workflow.id)}>Open draft</Link>
@@ -64,8 +65,8 @@ export function Versions({ org, workflow, version, session, manifest, canRun }: 
 
 const terminal = new Set(["COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT"]);
 
-function ReleaseCanvas({ org, release, graph, catalog, canRun, session }: {
-  org: string; release: Release; graph: Draft; catalog: Manifest[]; canRun: boolean; session: Session;
+function ReleaseCanvas({ org, release, graph, catalog, canRun, canPublish, session }: {
+  org: string; release: Release; graph: Draft; catalog: Manifest[]; canRun: boolean; canPublish: boolean; session: Session;
 }) {
   const query = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
@@ -141,6 +142,7 @@ function ReleaseCanvas({ org, release, graph, catalog, canRun, session }: {
           className="button primary" onClick={() => void start()}><Icon name="play" />{starting ? "Starting…" : "Run version"}</button>}
       </div>
     </div>
+    {canRun && <ReleaseCollaboration org={org} session={session} release={release} canPublish={canPublish} />}
     {invalidRun && <p id="invalid-run-id" className="field-error" role="alert">Enter a valid run ID.</p>}
     {startError != null && <Alert error={startError} />}
     {run.error && <Alert error={run.error} retry={() => void run.refetch()} />}

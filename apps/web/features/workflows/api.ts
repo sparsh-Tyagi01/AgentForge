@@ -12,6 +12,9 @@ export type Issue = Schema<"Issue">;
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export type Release = Schema<"VersionDetail">;
 export type Session = Schema<"SessionOutput">;
+export type InboxItem = Schema<"InboxItem">;
+export type InviteInput = Schema<"InviteInput">;
+export type TeamRole = Schema<"WorkflowEditorContext">["role"];
 export type Run = Schema<"RunDetail">;
 export type Generation = Schema<"GenerationResult">;
 export type EvaluationReport = Schema<"EvaluationReport">;
@@ -98,6 +101,28 @@ const workflows = (id: string) => `${org(id)}/workflows`;
 const workflow = (organization: string, id: string) => `${workflows(organization)}/${encodeURIComponent(id)}`;
 
 export const api = {
+  approvalInbox: (organization: string, offset: number) => request<InboxItem[]>(
+    `${org(organization)}/approval-inbox?offset=${offset}`),
+  decideApproval: (organization: string, item: InboxItem, decision: "APPROVE" | "REJECT", csrf: string) =>
+    request<Schema<"ApprovalOutput">>(
+      `${org(organization)}/runs/${encodeURIComponent(item.approval.run_id)}/approvals/${encodeURIComponent(item.approval.id)}/decision`,
+      write("POST", csrf, { decision, action_hash: item.approval.action_hash })),
+  quotas: (organization: string) => request<Schema<"QuotaStatus">>(`${org(organization)}/quotas`),
+  issueInvitation: (organization: string, email: string, role: InviteInput["role"], csrf: string, key: string) =>
+    request<Schema<"InviteIssued">>(`${org(organization)}/invitations`, write("POST", csrf, { email, role }, key)),
+  acceptInvitation: (organization: string, token: string, csrf: string) =>
+    request<Schema<"MembershipOutput">>(`${org(organization)}/invitations/accept`, write("POST", csrf, { token })),
+  workflowAssets: (organization: string, offset: number) => request<Schema<"AssetOutput">[]>(
+    `${org(organization)}/workflow-assets?offset=${offset}`),
+  useWorkflowAsset: (organization: string, id: string, name: string, csrf: string, key: string) =>
+    request<Workflow>(`${org(organization)}/workflow-assets/${encodeURIComponent(id)}/instantiate`,
+      write("POST", csrf, { name }, key)),
+  createTemplate: (organization: string, release: Release, csrf: string, key: string) =>
+    request<Schema<"AssetOutput">>(`${org(organization)}/workflow-templates`,
+      write("POST", csrf, { workflow_id: release.workflow_id, version_id: release.id }, key)),
+  cloneWorkflow: (organization: string, release: Release, name: string, csrf: string, key: string) =>
+    request<Workflow>(`${workflows(organization)}/clone`,
+      write("POST", csrf, { workflow_id: release.workflow_id, version_id: release.id, name }, key)),
   inferenceSpend: (organization: string) => request<InferenceSpend>(
     `${org(organization)}/inference/spend`),
   session: () => request<Session>("/auth/me"),

@@ -35,6 +35,25 @@ class Settings(BaseSettings):
     redis_url: SecretStr
     dependency_timeout_seconds: float = Field(default=2.0, ge=0.1, le=10.0, allow_inf_nan=False)
 
+    stripe_portal_key: SecretStr | None = None
+    stripe_customers: dict[UUID, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def billing_configuration(self) -> "Settings":
+        key = self.stripe_portal_key
+        customers = list(self.stripe_customers.values())
+        if key is None and not customers:
+            return self
+        if (
+            key is None
+            or not customers
+            or not fullmatch(r"rk_(?:test|live)_[A-Za-z0-9]{12,256}", key.get_secret_value())
+            or len(customers) != len(set(customers))
+            or any(not fullmatch(r"cus_[A-Za-z0-9]{6,100}", customer) for customer in customers)
+        ):
+            raise ValueError("Stripe portal needs a restricted key and unique tenant customer IDs")
+        return self
+
     otlp_origin: str = ""
     telemetry_sample_ratio: float = Field(default=1.0, ge=0, le=1, allow_inf_nan=False)
     langfuse_origin: str = ""

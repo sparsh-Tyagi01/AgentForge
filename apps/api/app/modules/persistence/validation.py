@@ -26,7 +26,7 @@ CREDENTIAL_PATTERN = re.compile(
     r"Bearer\s+[A-Za-z0-9_./+=:-]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
     r"|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[bpars]-[A-Za-z0-9-]{16,}"
     r"|sk-(?:proj-)?[A-Za-z0-9_-]{16,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
-    r"|\b(?:AQ\.|AIza)[A-Za-z0-9_-]{20,}|\baf_sa_[A-Za-z0-9_-]{20,}"
+    r"|\b(?:AQ\.|AIza)[A-Za-z0-9_-]{20,}|\baf_(?:sa|wk|inv)_[A-Za-z0-9_-]{20,}"
     r"|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\b[0-9]{6,20}:[a-z0-9_-]{30,128}\b",
     re.IGNORECASE,
 )

@@ -22,7 +22,7 @@ from app.modules.workflows.schemas import Issue, NodePosition, NodeV1, WorkflowV
 from app.security.egress import decode_json
 from app.security.guardrails import model_text, outbound_has_protected_data
 
-CREDENTIAL = re.compile(r"\b(?:AQ\.|AIza)[A-Za-z0-9_-]{20,}|\baf_sa_[A-Za-z0-9_-]{20,}")
+CREDENTIAL = re.compile(r"\b(?:AQ\.|AIza)[A-Za-z0-9_-]{20,}|\baf_(?:sa|wk|inv)_[A-Za-z0-9_-]{20,}")
 CONTACT = re.compile(
     r"https?://[^\s]+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b",
     re.I,

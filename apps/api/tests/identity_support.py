@@ -36,6 +36,7 @@ class IdentityHarness:
                     in {
                         "users",
                         "organizations",
+                        "organization_quotas",
                         "memberships",
                         "oidc_login_transactions",
                         "user_sessions",

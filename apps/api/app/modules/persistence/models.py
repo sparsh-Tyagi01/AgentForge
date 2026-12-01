@@ -1168,6 +1168,112 @@ class GuardrailRate(Base):
 
 
 # Explicit registry for migrations, RLS and maintenance; identity audit remains the Stage 02 table.
+QUOTA_BOUNDS = {
+    "max_members": (1, 100_000),
+    "max_workflows": (0, 100_000),
+    "max_active_runs": (0, 64),
+    "max_daily_runs": (0, 1_000_000),
+    "max_api_keys": (0, 10_000),
+    "max_templates": (0, 10_000),
+}
+
+
+class OrganizationQuota(Base):
+    __tablename__ = "organization_quotas"
+    __table_args__ = (
+        CheckConstraint("revision >= 1", name="ck_organization_quota_revision"),
+        *(
+            CheckConstraint(f"{name} BETWEEN {lo} AND {hi}", name=f"ck_quota_{name}")
+            for name, (lo, hi) in QUOTA_BOUNDS.items()
+        ),
+    )
+    organization_id: Mapped[UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    max_members: Mapped[int] = mapped_column(Integer)
+    max_workflows: Mapped[int] = mapped_column(Integer)
+    max_active_runs: Mapped[int] = mapped_column(Integer)
+    max_daily_runs: Mapped[int] = mapped_column(Integer)
+    max_api_keys: Mapped[int] = mapped_column(Integer)
+    max_templates: Mapped[int] = mapped_column(Integer)
+
+
+class TeamInvitation(TenantEntity, Base):
+    __tablename__ = "team_invitations"
+    __table_args__ = tenant_args(
+        "team_invitations",
+        CheckConstraint("role IN ('admin','editor','viewer','approver')", name="ck_invite_role"),
+        CheckConstraint("expires_at > created_at", name="ck_invite_expiry"),
+        CheckConstraint(
+            "(accepted_at IS NULL) = (accepted_by IS NULL) AND "
+            "(accepted_at IS NULL OR revoked_at IS NULL)",
+            name="ck_invite_resolution",
+        ),
+        Index("ix_invite_tenant_expiry", "organization_id", "expires_at"),
+    )
+    issued_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    email_hash: Mapped[str] = mapped_column(String(64))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    role: Mapped[str] = mapped_column(String(16))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+
+
+def asset_version_fk(name: str) -> ForeignKeyConstraint:
+    return ForeignKeyConstraint(
+        ["organization_id", "workflow_id", "version_id"],
+        [
+            "workflow_versions.organization_id",
+            "workflow_versions.workflow_id",
+            "workflow_versions.id",
+        ],
+        name=name,
+    )
+
+
+class WorkflowAsset(TenantEntity, Base):
+    __tablename__ = "workflow_assets"
+    __table_args__ = tenant_args(
+        "workflow_assets",
+        asset_version_fk("fk_workflow_asset_version"),
+        json_object("snapshot", limit=1048576),
+        CheckConstraint(
+            "(kind = 'template' AND recipient_id IS NULL AND expires_at IS NULL) OR "
+            "(kind = 'share' AND recipient_id IS NOT NULL AND expires_at > created_at "
+            "AND expires_at IS NOT NULL)",
+            name="ck_workflow_asset_audience",
+        ),
+        Index(
+            "ix_workflow_asset_audience", "organization_id", "kind", "recipient_id", "revoked_at"
+        ),
+    )
+    workflow_id: Mapped[UUID] = mapped_column(Uuid)
+    version_id: Mapped[UUID] = mapped_column(Uuid)
+    kind: Mapped[str] = mapped_column(String(8))
+    recipient_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    snapshot: Mapped[JsonObject] = mapped_column(JSON_TYPE)
+    snapshot_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkflowAPIKey(TenantEntity, Base):
+    __tablename__ = "workflow_api_keys"
+    __table_args__ = tenant_args(
+        "workflow_api_keys",
+        asset_version_fk("fk_workflow_api_key_version"),
+        CheckConstraint("expires_at > created_at", name="ck_workflow_key_expiry"),
+        Index("ix_workflow_key_tenant_expiry", "organization_id", "expires_at"),
+    )
+    workflow_id: Mapped[UUID] = mapped_column(Uuid)
+    version_id: Mapped[UUID] = mapped_column(Uuid)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 TENANT_TABLES = (
     Workflow,
     WorkflowVersion,
@@ -1201,5 +1307,9 @@ TENANT_TABLES = (
     OutboxEvent,
     IdempotencyRecord,
     RetentionPolicy,
+    OrganizationQuota,
+    TeamInvitation,
+    WorkflowAsset,
+    WorkflowAPIKey,
 )
 __all__ = ["AuditLog", "TENANT_TABLES"]

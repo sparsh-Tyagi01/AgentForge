@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { api, ApiError, uuid, type Session } from "./api";
 import { EvaluationDashboard } from "../evaluations/dashboard";
+import { AcceptInvitation, Collaboration } from "../governance/collaboration";
 import { Editor } from "./editor";
 import { Icon } from "./icons";
 import { GenerateDraft } from "./generate-draft";
@@ -83,11 +84,17 @@ function Organizations({ session, requested, workflowId, mode, version }: {
     if (organizations.isPending) return <p className="loading" role="status">Loading organizations…</p>;
     if (organizations.isError) return <Alert error={organizations.error} retry={() => void organizations.refetch()} />;
     if (requested && !org) return <section className="welcome"><h1>Invalid organization</h1><Link href="/workflows">Choose an organization</Link></section>;
-    if (!org) return <NewOrganization session={session} />;
+    if (!org) return <>
+      <NewOrganization session={session} />
+      <AcceptInvitation session={session} />
+    </>;
     if (mode === "evaluations") return <EvaluationDashboard key={org} org={org} user={session.user.id} showSpend={releasable} />;
     if (context.error) return <Alert error={context.error} retry={() => void context.refetch()} />;
     if (!context.data) return <p className="loading" role="status">Loading workspace…</p>;
-    if (!workflowId) return <WorkflowList key={org} org={org} session={session} canEdit={editable} canGenerate={releasable} />;
+    if (!workflowId) return <>
+      <WorkflowList key={org} org={org} session={session} canEdit={editable} canGenerate={releasable} />
+      <Collaboration key={org} org={org} role={context.data.role} session={session} />
+    </>;
     if (!uuid.test(workflowId)) return <Alert error={new ApiError(404)} />;
     if (workflow.error) return <Alert error={workflow.error} retry={() => void workflow.refetch()} />;
     if (!workflow.data) return <p className="loading" role="status">Loading workflow…</p>;
@@ -95,7 +102,8 @@ function Organizations({ session, requested, workflowId, mode, version }: {
     if (!draft) return <div className="feedback error" role="alert">This workflow contains an unsupported document.</div>;
     return mode === "versions"
       ? <Versions key={`${org}:${workflowId}`} org={org} workflow={workflow.data} version={version}
-          session={session} manifest={context.data.nodes} canRun={editable && !workflow.data.archived_at} />
+          session={session} manifest={context.data.nodes} canRun={editable && !workflow.data.archived_at}
+          canPublish={releasable && !workflow.data.archived_at} />
       : <Editor key={`${org}:${workflowId}`} org={org} workflow={workflow.data} draft={draft}
           session={session} catalog={context.data.nodes} canEdit={editable && !workflow.data.archived_at}
           canPublish={releasable && !workflow.data.archived_at} />;

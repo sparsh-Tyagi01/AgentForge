@@ -8,6 +8,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func, select, update
 
+from app.modules.governance.memberships import retire_member_grants, revoke_issued_invitations
+from app.modules.governance.quotas import enforce
 from app.modules.identity.models import (
     IdentityAudit,
     IdentityIdempotency,
@@ -33,6 +35,7 @@ from app.modules.identity.schemas import (
     Success,
     UserOutput,
 )
+from app.modules.lifecycle.service import tenant_context
 from app.security.identity import (
     DB,
     FLOW_COOKIE,
@@ -311,7 +314,9 @@ def create_organization(
     body: OrganizationInput, key: IdempotencyKey, actor: Human, db: DB
 ) -> OrganizationOutput:
     # User row lock serializes competing idempotent creates for this principal.
-    db.scalar(select(User).where(User.id == actor.id).with_for_update())
+    user = db.scalar(select(User).where(User.id == actor.id).with_for_update())
+    if user is None or not user.active:
+        raise HTTPException(401)
     existing = db.get(IdentityIdempotency, (actor.id, "organization.create", key))
     request_hash = digest(body.model_dump_json())
     if existing:
@@ -423,15 +428,29 @@ def membership_target(
 def set_membership(
     organization_id: UUID, user_id: UUID, body: MembershipInput, actor: Human, db: DB
 ) -> MembershipOutput:
+    # Take the same user-before-organization lock order as account deletion.
+    authorize(db, actor, organization_id, "members:write")
+    user = db.scalar(select(User).where(User.id == user_id).with_for_update())
     member = membership_target(db, actor, organization_id, user_id, body.role)
     if member is None:
-        user = db.get(User, user_id)
         if user is None or not user.active:
             raise HTTPException(404)
+        if db.get_bind().dialect.name == "postgresql":
+            tenant_context(db, organization_id)
+        enforce(db, organization_id, "max_members", now())
         db.add(Membership(organization_id=organization_id, user_id=user_id, role=body.role))
         audit(db, actor, "membership.created", user_id, organization_id, {"role": body.role})
     elif member.role != body.role:
         previous_role = member.role
+        if (
+            previous_role in {"owner", "admin"}
+            and body.role != "owner"
+            and db.get_bind().dialect.name == "postgresql"
+        ):
+            tenant_context(db, organization_id)
+            revoke_issued_invitations(
+                db, organization_id, user_id, now(), admin_only=body.role == "admin"
+            )
         member.role = body.role
         audit(
             db,
@@ -453,6 +472,9 @@ def set_membership(
 def remove_membership(organization_id: UUID, user_id: UUID, actor: Human, db: DB) -> Success:
     member = membership_target(db, actor, organization_id, user_id, None)
     if member is not None:
+        if db.get_bind().dialect.name == "postgresql":
+            tenant_context(db, organization_id)
+            retire_member_grants(db, organization_id, user_id, now())
         db.delete(member)
         audit(
             db,
@@ -503,6 +525,9 @@ def create_service_account(
     # Secrets are returned once; an uncertain/repeated creation must be reconciled via list/revoke.
     if db.get(IdentityIdempotency, (actor.id, operation, key)):
         raise HTTPException(409)
+    if db.get_bind().dialect.name == "postgresql":
+        tenant_context(db, organization_id)
+    enforce(db, organization_id, "max_api_keys", now())
     token = "af_sa_" + random_token()
     account = ServiceAccount(
         organization_id=organization_id,

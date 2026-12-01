@@ -117,3 +117,5 @@ Stage 20 adds reproducible regression reports and an evaluation comparison dashb
 Stage 21 adds opt-in evidence-based routing, exact inference caching, and a daily spend view under **Evaluations**. See the [optimization runbook](docs/operations/inference-optimization.md).
 
 Stage 22 adds a private OpenTelemetry, Prometheus, Grafana, Tempo, and Alertmanager profile with optional metadata-only Langfuse export. See the [monitoring setup](infrastructure/monitoring/README.md) and [incident runbook](docs/operations/observability.md).
+
+Stage 23 adds team invitations, workflow snapshots and templates, the approval inbox, organization quotas, scoped API keys, and governed account deletion. Use the Collaboration panel in the workflow library and the Reuse this version panel on published releases. [Collaboration setup and API operations](docs/operations/collaboration.md)

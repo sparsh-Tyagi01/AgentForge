@@ -1,7 +1,7 @@
 """Shared admission for human requests and authenticated trigger deliveries."""
 
 import json
-from datetime import timedelta
+from datetime import UTC, timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.observability import runtime
+from app.modules.governance.quotas import RUN_ACTIVE, enforce
 from app.modules.identity.models import IdentityAudit
 from app.modules.identity.routes import audit
 from app.modules.nodes.runtime import value_guard
@@ -31,9 +32,7 @@ from app.modules.workflows.registry import REGISTRY
 from app.modules.workflows.routes import compile_for_actor
 from app.modules.workflows.schemas import CompiledWorkflow, WorkflowV1
 
-ORG_LIMIT = 64
 WORKFLOW_LIMIT = 8
-RUN_ACTIVE = ("PENDING", "RUNNING", "WAITING")
 
 
 def validate_event(db: Session, event: JsonObject) -> None:
@@ -90,9 +89,10 @@ def admit(
             WorkflowRun.plan_jsonb.is_not(None),
         )
     )
-    if (db.scalar(active) or 0) >= ORG_LIMIT or (
-        db.scalar(active.where(WorkflowRun.workflow_id == workflow.id)) or 0
-    ) >= WORKFLOW_LIMIT:
+    at = database_now(db).astimezone(UTC)
+    enforce(db, access.organization_id, "max_active_runs", at)
+    enforce(db, access.organization_id, "max_daily_runs", at)
+    if (db.scalar(active.where(WorkflowRun.workflow_id == workflow.id)) or 0) >= WORKFLOW_LIMIT:
         raise HTTPException(429)
     if (
         trigger is not None
@@ -100,13 +100,13 @@ def admit(
         >= trigger.max_active_runs
     ):
         raise HTTPException(429)
-    at = database_now(db)
     plan_data = plan.model_dump(mode="json")
     plan_data["canonical_json"] = ""  # immutable source already lives in the version row
     if len(json.dumps(plan_data)) > 1048576:
         raise HTTPException(422)
     request_id = db.info.get("request_id")
     run = WorkflowRun(
+        created_at=at,
         correlation_id=UUID(request_id) if isinstance(request_id, str) else uuid4(),
         organization_id=access.organization_id,
         workflow_id=workflow.id,

@@ -25,6 +25,7 @@ from app.modules.debugger.routes import router as debugger_router
 from app.modules.debugger.stream import StreamBudget
 from app.modules.evaluations import reviews as evaluation_reviews
 from app.modules.generation.routes import router as generation_router
+from app.modules.governance.routes import router as governance_router
 from app.modules.identity.oidc import OIDCClient
 from app.modules.identity.routes import router as identity_router
 from app.modules.inference.client import InferenceProvider
@@ -166,6 +167,7 @@ def create_app(
 
     application.include_router(router, prefix="/api/v1")
     application.include_router(identity_router, prefix="/api/v1")
+    application.include_router(governance_router, prefix="/api/v1")
     application.include_router(lifecycle_router, prefix="/api/v1")
     application.include_router(compiler_router, prefix="/api/v1")
     application.include_router(workflows_router, prefix="/api/v1")

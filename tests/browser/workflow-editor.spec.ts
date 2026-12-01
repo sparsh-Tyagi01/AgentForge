@@ -249,3 +249,36 @@ test("shows the authorized UTC spend view and denies viewer requests", async ({ 
   const result = await page.request.get(`/api/v1/organizations/${fixture().organization}/inference/spend`);
   expect(result.status()).toBe(403);
 });
+
+test("reuses a published template and limits collaboration actions for viewers", async ({ page, browser }) => {
+  await create(page, "Reusable intake");
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await page.getByRole("button", { name: "Publish version", exact: true }).click();
+  await expect(page.getByText("Published version 1.")).toBeVisible();
+  await page.getByRole("link", { name: "Versions", exact: true }).click();
+  await page.getByText("Reuse this version", { exact: true }).click();
+  await page.getByRole("button", { name: "Save as template", exact: true }).click();
+  await expect(page.getByRole("status", { name: "" }).filter({ hasText: "Template saved" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: "Workflows" }).click();
+  await page.getByText("Collaboration", { exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Approval inbox" })).toBeVisible();
+  await expect(page.getByText("No requests are awaiting your approval.")).toBeVisible();
+  const template = page.locator(".governance-list li").filter({ hasText: "Reusable intake" });
+  await template.getByRole("button", { name: "Use as draft" }).click();
+  await template.getByLabel("Draft name").fill("New intake");
+  await template.getByRole("button", { name: "Create draft" }).click();
+  await expect(page.getByRole("heading", { name: "New intake", exact: true })).toBeVisible();
+
+  const viewer = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await signIn(viewer, "viewer");
+    await viewer.getByText("Collaboration", { exact: true }).click();
+    await expect(viewer.getByRole("heading", { name: "Templates and shared workflows" })).toBeVisible();
+    await expect(viewer.locator(".governance-list li").filter({ hasText: "Reusable intake" })).toBeVisible();
+    await expect(viewer.getByRole("button", { name: "Use as draft" })).toHaveCount(0);
+    await expect(viewer.getByRole("heading", { name: "Approval inbox" })).toHaveCount(0);
+    expect(await viewer.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  } finally {
+    await viewer.close();
+  }
+});

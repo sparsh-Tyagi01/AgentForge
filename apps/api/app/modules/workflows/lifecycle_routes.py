@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from sqlalchemy import func, select
 
 from app.core.contracts import Contract, ErrorResponse
+from app.modules.governance.quotas import enforce
 from app.modules.identity.routes import IdempotencyKey, audit
 from app.modules.identity.schemas import Role
 from app.modules.lifecycle.service import tenant_context
@@ -225,6 +226,7 @@ def create_draft(
     existing = lookup_key(db, access, scope, key, digest)
     if existing is not None:
         return workflow_detail(load_workflow(db, access, existing))
+    enforce(db, access.organization_id, "max_workflows", now())
     row = Workflow(
         id=new_id,
         organization_id=access.organization_id,

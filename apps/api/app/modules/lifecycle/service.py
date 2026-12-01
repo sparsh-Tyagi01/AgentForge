@@ -15,10 +15,19 @@ from app.modules.persistence.models import (
     NodeRun,
     OutboxEvent,
     RetentionPolicy,
+    TeamInvitation,
     TriggerEvent,
     UsageEvent,
+    WorkflowAPIKey,
+    WorkflowAsset,
     WorkflowRun,
 )
+
+COLLABORATION_TABLES: dict[str, type[TeamInvitation | WorkflowAsset | WorkflowAPIKey]] = {
+    "collaboration_invitations": TeamInvitation,
+    "collaboration_assets": WorkflowAsset,
+    "collaboration_keys": WorkflowAPIKey,
+}
 
 
 def tenant_context(db: Session, organization_id: UUID) -> None:
@@ -121,6 +130,16 @@ def selections(
         )
         .order_by(IdentityAudit.created_at, IdentityAudit.id),
     }
+    for name, record in COLLABORATION_TABLES.items():
+        cutoff = cut(policy.audit_days)
+        queries[name] = (
+            select(record.id)
+            .where(
+                record.organization_id == organization_id,
+                (record.revoked_at < cutoff) | (record.expires_at < cutoff),
+            )
+            .order_by(record.created_at, record.id)
+        )
     result = {}
     for name, query in queries.items():
         if lock and name != "blocked_external_artifacts":
@@ -242,6 +261,10 @@ def apply_retention(db: Session, organization_id: UUID, batch_size: int = 100) -
             EvaluationRun.id.in_(selected["evaluation_runs"]),
         ),
     }
+    for name, record in COLLABORATION_TABLES.items():
+        purges[name] = delete(record).where(
+            record.organization_id == organization_id, record.id.in_(selected[name])
+        )
     for name, statement in purges.items():
         if selected[name]:
             db.execute(statement)

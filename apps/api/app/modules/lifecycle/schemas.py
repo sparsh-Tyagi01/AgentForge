@@ -32,6 +32,9 @@ class RetentionCounts(Contract):
     expired_idempotency: int = 0
     audit_events: int = 0
     blocked_external_artifacts: int = 0
+    collaboration_invitations: int = Field(default=0, exclude_if=lambda count: count == 0)
+    collaboration_assets: int = Field(default=0, exclude_if=lambda count: count == 0)
+    collaboration_keys: int = Field(default=0, exclude_if=lambda count: count == 0)
 
 
 class RetentionPreview(Contract):

@@ -3,6 +3,8 @@ import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
+from opentelemetry.trace import get_current_span
+
 EVENTS = frozenset(
     {
         "database_unavailable",
@@ -16,6 +18,8 @@ EVENTS = frozenset(
         "knowledge_job_transaction_failed",
         "node_execution_failed",
         "request_completed",
+        "retention_failed",
+        "sre_snapshot_failed",
         "schedule_suspended",
         "schedule_transaction_failed",
         "scheduler_unavailable",
@@ -62,13 +66,21 @@ def safe_request_id(value: object) -> str | None:
 class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         # Never serialize request bodies, URLs, exception text, or arbitrary extras.
+        context = get_current_span().get_span_context()
+        fallback = (
+            "telemetry_export_message"
+            if record.name.startswith("opentelemetry.")
+            else "unstructured_event"
+        )
         return json.dumps(
             {
                 "timestamp": datetime.now(UTC).isoformat(),
                 "level": record.levelname,
-                "event": (safe_label(record.msg, EVENTS) or "unstructured_event")
+                "event": (safe_label(record.msg, EVENTS) or fallback)
                 if not record.args
-                else "unstructured_event",
+                else fallback,
+                "trace_id": f"{context.trace_id:032x}" if context.is_valid else None,
+                "span_id": f"{context.span_id:016x}" if context.is_valid else None,
                 "request_id": safe_request_id(getattr(record, "request_id", None)),
                 "status_code": status
                 if type(status := getattr(record, "status_code", None)) is int
@@ -99,3 +111,8 @@ def configure_logging() -> None:
     logger.handlers = [handler]
     logger.setLevel(logging.INFO)
     logger.propagate = False
+    for name in ("opentelemetry", "celery", "kombu", "uvicorn.error"):
+        dependency = logging.getLogger(name)
+        dependency.handlers = [handler]
+        dependency.setLevel(logging.WARNING)
+        dependency.propagate = False

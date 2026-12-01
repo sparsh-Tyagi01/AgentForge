@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import ColumnElement
 
 from app.core.config import Settings
+from app.core.observability.commits import after_commit
 from app.modules.identity.models import Organization
 from app.modules.identity.routes import audit
 from app.modules.inference.cache import key_for, lookup
@@ -364,6 +365,7 @@ def settle(db: Session, permit: Permit, outcome: Outcome, usage: Meter | None) -
         row.actual_picos = cost(
             permit.model, usage.prompt_tokens, usage.completion_tokens, cached=usage.cached
         )
+        after_commit(db, "inference_cost_picos", {}, amount=row.actual_picos)
         cached_price = permit.model.cached_input_microusd_per_million
         db.add(
             UsageEvent(

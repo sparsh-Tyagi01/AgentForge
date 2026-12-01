@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
+from app.core.observability import runtime
 from app.modules.identity.models import Organization
 from app.modules.knowledge.adapters import (
     Dependencies,
@@ -352,6 +353,7 @@ def main() -> None:
 
     configure_logging()
     settings = get_settings()
+    runtime.configure(settings, "knowledge")
     run_forever(
         workflow_engine(), settings, production(settings) if settings.knowledge_bucket else None
     )

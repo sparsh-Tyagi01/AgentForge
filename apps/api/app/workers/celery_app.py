@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.contracts import HealthResponse
 from app.core.database import postgres_connect_args
 from app.core.logging import configure_logging
+from app.core.observability import runtime
 from app.modules.runs.contracts import TASK_NAME, WORKFLOW_QUEUE, Delivery
 from app.modules.runs.worker import TASK_TIME_LIMIT, execute_delivery
 
@@ -70,7 +71,15 @@ def workflow_task(payload: object) -> None:
         log.warning("workflow_delivery_invalid")
         return
     try:
-        execute_delivery(workflow_engine(), settings, message)
+        runtime.configure(settings, "worker")
+        task = celery_app.current_task
+        headers = task.request.headers if task is not None else None
+        execute_delivery(
+            workflow_engine(),
+            settings,
+            message,
+            broker_trace=headers.get("traceparent") if isinstance(headers, dict) else None,
+        )
     except Exception:
         log.error("workflow_task_failed")
         raise RuntimeError("Workflow task failed") from None

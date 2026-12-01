@@ -1,0 +1,113 @@
+rule_files: [agentforge-rules.yaml]
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'agentforge_api_requests_total{group="api",status="2xx"}'
+        values: '0+90x160'
+      - series: 'agentforge_api_requests_total{group="api",status="5xx"}'
+        values: '0+10x160'
+      - series: 'agentforge_oldest_backlog_seconds{queue="workflow",kind="unpublished"}'
+        values: '70+0x160'
+      - series: 'agentforge_oldest_backlog_seconds{queue="workflow.external",kind="approval"}'
+        values: '3600+0x160'
+      - series: 'agentforge_provider_responses_total{operation="model.inference",status="429"}'
+        values: '0+4x160'
+      - series: 'agentforge_dead_letters_total{result="unknown"}'
+        values: '0+1x160'
+      - series: 'agentforge_snapshot_timestamp_seconds'
+        values: '0+30x160'
+      - series: 'up{job="otel_metrics"}'
+        values: '1+0x160'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: AgentForgeAPIErrorBudgetFastBurn
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: API availability budget is burning rapidly
+              runbook: api-availability
+      - eval_time: 5m
+        alertname: AgentForgeQueueOldest
+        exp_alerts:
+          - exp_labels: {severity: page, queue: workflow, kind: unpublished}
+            exp_annotations:
+              summary: Outstanding workflow delivery is older than one minute
+              runbook: workflow-recovery
+      - eval_time: 5m
+        alertname: AgentForgeProviderThrottled
+        exp_alerts:
+          - exp_labels: {severity: warning, operation: model.inference}
+            exp_annotations:
+              summary: Provider throttling is elevated
+              runbook: provider-and-credentials
+      - eval_time: 5m
+        alertname: AgentForgeUnknownExternalOutcome
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: An external side effect requires reconciliation
+              runbook: external-side-effects
+      - eval_time: 5m
+        alertname: AgentForgeObserverStale
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AgentForgeCollectorUnavailable
+        exp_alerts: []
+  - interval: 30s
+    input_series:
+      - series: 'agentforge_api_requests_total{group="api",status="2xx"}'
+        values: '0+90x160'
+      - series: 'up{job="otel_metrics"}'
+        values: '0+0x160'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: AgentForgeAPIErrorBudgetFastBurn
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AgentForgeCollectorUnavailable
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: Prometheus is unable to scrape the collector
+              runbook: telemetry-loss
+      - eval_time: 5m
+        alertname: AgentForgeObserverStale
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Queue snapshot data is stale or absent
+              runbook: telemetry-loss
+  - interval: 30s
+    input_series:
+      - series: 'agentforge_api_duration_seconds_bucket{group="acceptance",status="2xx",le="1"}'
+        values: '0+0x60'
+      - series: 'agentforge_api_duration_seconds_bucket{group="acceptance",status="2xx",le="2"}'
+        values: '0+10x60'
+      - series: 'agentforge_api_duration_seconds_bucket{group="acceptance",status="2xx",le="+Inf"}'
+        values: '0+10x60'
+      - series: 'agentforge_api_duration_seconds_count{group="acceptance",status="2xx"}'
+        values: '0+10x60'
+      - series: 'agentforge_run_duration_seconds_bucket{status="COMPLETED",le="120"}'
+        values: '0+0x60'
+      - series: 'agentforge_run_duration_seconds_bucket{status="COMPLETED",le="300"}'
+        values: '0+10x60'
+      - series: 'agentforge_run_duration_seconds_bucket{status="COMPLETED",le="+Inf"}'
+        values: '0+10x60'
+      - series: 'agentforge_run_duration_seconds_count{status="COMPLETED"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AgentForgeAcceptanceP95
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Workflow acceptance p95 exceeds one second
+              runbook: api-availability
+      - eval_time: 15m
+        alertname: AgentForgeCompletionP95
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Completed workflows exceed the p95 duration target
+              runbook: workflow-recovery

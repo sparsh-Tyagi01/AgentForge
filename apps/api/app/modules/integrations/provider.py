@@ -18,6 +18,7 @@ from pydantic import (
 )
 
 from app.core.config import GmailClientSettings
+from app.core.observability.instrumentation import sync_dependency
 from app.modules.identity.oidc import challenge
 from app.modules.integrations.contracts import ProviderManifest
 from app.security.identity import now
@@ -134,6 +135,7 @@ class GmailOAuth:
             }
         )
 
+    @sync_dependency("integration.refresh")
     def refresh(self, old: Credential) -> Credential:
         return self._token(
             {"grant_type": "refresh_token", "refresh_token": old.refresh_token.get_secret_value()},

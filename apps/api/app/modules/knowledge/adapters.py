@@ -17,6 +17,7 @@ from pydantic import Field, StrictFloat, ValidationError
 
 from app.core.config import Settings
 from app.core.contracts import Contract
+from app.core.observability.instrumentation import model_usage, provider_status, sync_dependency
 from app.modules.knowledge.contracts import MAX_BYTES, VECTOR_SIZE
 from app.security.egress import decode_json
 from app.security.guardrails import model_text
@@ -204,6 +205,7 @@ class LiteLLMEmbedder:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
+    @sync_dependency("model.embedding")
     def embed(self, organization: UUID, texts: list[str]) -> list[list[float]]:
         settings = self.settings
         key = settings.knowledge_keys.get(organization)
@@ -231,6 +233,7 @@ class LiteLLMEmbedder:
                         "disable_fallbacks": True,
                     },
                 ) as response:
+                    provider_status("model.embedding", response.status_code)
                     if (
                         response.status_code != 200
                         or response.headers.get("content-encoding", "identity") != "identity"
@@ -252,6 +255,13 @@ class LiteLLMEmbedder:
                 raise ValueError("Unbound embedding response")
             for row in ordered:
                 vector_literal(row.embedding)
+            tokens = (envelope.usage or {}).get("prompt_tokens", 0)
+            model_usage(
+                settings.knowledge_embedding_response_model,
+                input_tokens=tokens if 0 <= tokens <= 10_000_000 else 0,
+                output_tokens=0,
+                embedding=True,
+            )
             return [row.embedding for row in ordered]
         except (httpx.HTTPError, ValidationError, ValueError, RecursionError):
             raise DependencyUnavailable("Invalid embedding response") from None

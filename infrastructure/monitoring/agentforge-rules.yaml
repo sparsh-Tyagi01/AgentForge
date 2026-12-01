@@ -1,0 +1,79 @@
+groups:
+  - name: agentforge-slo
+    rules:
+      - record: agentforge:api_error_ratio_5m
+        expr: |
+          (sum(rate(agentforge_api_requests_total{group=~"api|acceptance",status=~"429|5xx"}[5m])) or vector(0))
+          / clamp_min(sum(rate(agentforge_api_requests_total{group=~"api|acceptance",status=~"2xx|3xx|429|5xx"}[5m])), 1e-9)
+      - record: agentforge:api_error_ratio_1h
+        expr: |
+          (sum(rate(agentforge_api_requests_total{group=~"api|acceptance",status=~"429|5xx"}[1h])) or vector(0))
+          / clamp_min(sum(rate(agentforge_api_requests_total{group=~"api|acceptance",status=~"2xx|3xx|429|5xx"}[1h])), 1e-9)
+      - record: agentforge:api_budget_remaining_30d
+        expr: |
+          1 - ((sum(increase(agentforge_api_requests_total{group=~"api|acceptance",status=~"429|5xx"}[30d])) or vector(0))
+          / clamp_min(sum(increase(agentforge_api_requests_total{group=~"api|acceptance",status=~"2xx|3xx|429|5xx"}[30d])), 1) / 0.001)
+      - alert: AgentForgeAPIErrorBudgetFastBurn
+        expr: |
+          agentforge:api_error_ratio_5m > 0.0144
+          and agentforge:api_error_ratio_1h > 0.0144
+          and sum(increase(agentforge_api_requests_total{group=~"api|acceptance",status=~"2xx|3xx|429|5xx"}[5m])) >= 20
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: API availability budget is burning rapidly
+          runbook: api-availability
+      - alert: AgentForgeAcceptanceP95
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(agentforge_api_duration_seconds_bucket{group="acceptance",status="2xx"}[5m]))) > 1
+          and sum(increase(agentforge_api_duration_seconds_count{group="acceptance",status="2xx"}[5m])) >= 10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: Workflow acceptance p95 exceeds one second
+          runbook: api-availability
+      - alert: AgentForgeCompletionP95
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(agentforge_run_duration_seconds_bucket{status="COMPLETED"}[15m]))) > 120
+          and sum(increase(agentforge_run_duration_seconds_count{status="COMPLETED"}[15m])) >= 10
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: Completed workflows exceed the p95 duration target
+          runbook: workflow-recovery
+  - name: agentforge-sre
+    rules:
+      - alert: AgentForgeQueueOldest
+        expr: max by (queue, kind) (agentforge_oldest_backlog_seconds{kind=~"queued|unpublished"}) > 60
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: Outstanding workflow delivery is older than one minute
+          runbook: workflow-recovery
+      - alert: AgentForgeUnknownExternalOutcome
+        expr: sum(increase(agentforge_dead_letters_total{result="unknown"}[5m])) > 0
+        labels: {severity: page}
+        annotations:
+          summary: An external side effect requires reconciliation
+          runbook: external-side-effects
+      - alert: AgentForgeProviderThrottled
+        expr: sum by (operation) (increase(agentforge_provider_responses_total{status="429"}[5m])) >= 10
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Provider throttling is elevated
+          runbook: provider-and-credentials
+      - alert: AgentForgeObserverStale
+        expr: (time() - max(agentforge_snapshot_timestamp_seconds) > 45) or absent(agentforge_snapshot_timestamp_seconds)
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Queue snapshot data is stale or absent
+          runbook: telemetry-loss
+      - alert: AgentForgeCollectorUnavailable
+        expr: absent(up{job="otel_metrics"} == 1)
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: Prometheus is unable to scrape the collector
+          runbook: telemetry-loss

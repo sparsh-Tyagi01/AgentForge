@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.contracts import Contract
+from app.core.observability import runtime
+from app.core.observability.commits import after_commit
 from app.modules.agents.contracts import AGENT_NODE, AgentConfig, AgentTool, Checkpoint
 from app.modules.identity.models import Membership, User
 from app.modules.identity.routes import audit
@@ -154,6 +156,21 @@ def audit_tool(
     action_hash: str | None = None,
     tool: str = HTTP_READ,
 ) -> None:
+    after_commit(db, "policy_decisions", {"status": decision})
+    with runtime.span(
+        "security.tool_decision",
+        trace=run.correlation_id or run.id,
+        ids={
+            "organization_id": run.organization_id,
+            "run_id": run.id,
+            "workflow_version_id": run.workflow_version_id,
+            "node_run_id": attempt.node_run_id,
+            "attempt_id": attempt.id,
+            "tool_call_id": attempt.id,
+        },
+    ) as handle:
+        if handle is not None and decision in {"ALLOW", "DENY", "REQUIRE_APPROVAL"}:
+            handle.set_attribute("agentforge.decision", decision)
     if run.requested_by is not None:
         audit(
             db,

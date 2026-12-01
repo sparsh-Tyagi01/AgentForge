@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.observability.config import valid_origin
 from app.modules.inference.contracts import Model, ModelId, Optimization, TenantBudget
 from app.security.egress import HOSTNAME, HTTP_READ
 
@@ -33,6 +34,25 @@ class Settings(BaseSettings):
     database_url: SecretStr
     redis_url: SecretStr
     dependency_timeout_seconds: float = Field(default=2.0, ge=0.1, le=10.0, allow_inf_nan=False)
+
+    otlp_origin: str = ""
+    telemetry_sample_ratio: float = Field(default=1.0, ge=0, le=1, allow_inf_nan=False)
+    langfuse_origin: str = ""
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+
+    @model_validator(mode="after")
+    def telemetry_configuration(self) -> "Settings":
+        if self.otlp_origin and not valid_origin(self.otlp_origin, self.environment, tls=False):
+            raise ValueError("Invalid OTLP origin")
+        keys = self.langfuse_public_key, self.langfuse_secret_key
+        if self.langfuse_origin or any(key is not None for key in keys):
+            if not valid_origin(self.langfuse_origin, self.environment, tls=True) or any(
+                key is None or not fullmatch(r"[A-Za-z0-9_-]{12,128}", key.get_secret_value())
+                for key in keys
+            ):
+                raise ValueError("Invalid Langfuse destination or keys")
+        return self
 
     workflow_heartbeat_seconds: int = Field(default=3, ge=1, le=5)
     workflow_lease_seconds: int = Field(default=12, ge=6, le=20)

@@ -115,3 +115,5 @@ Stage 19 adds deterministic guardrails, tenant admission quotas, and hardened HT
 Stage 20 adds reproducible regression reports and an evaluation comparison dashboard. Run the component gate with `make evaluations`. See the [evaluation API](docs/api/evaluations.md) and [operations guide](docs/operations/evaluations.md).
 
 Stage 21 adds opt-in evidence-based routing, exact inference caching, and a daily spend view under **Evaluations**. See the [optimization runbook](docs/operations/inference-optimization.md).
+
+Stage 22 adds a private OpenTelemetry, Prometheus, Grafana, Tempo, and Alertmanager profile with optional metadata-only Langfuse export. See the [monitoring setup](infrastructure/monitoring/README.md) and [incident runbook](docs/operations/observability.md).

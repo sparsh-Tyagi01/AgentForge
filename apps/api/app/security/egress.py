@@ -16,6 +16,7 @@ from uuid import UUID
 import httpx
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
+from app.core.observability.instrumentation import async_dependency, provider_status
 from app.modules.nodes.contracts import NodeFault
 
 HTTP_READ = "http.request.read"
@@ -152,6 +153,7 @@ class PolicyHttpAction:
         self._resolver = resolver
         self._transport = transport
 
+    @async_dependency("tool.http")
     async def get_json(self, organization_id: UUID, url: str) -> JsonValue:
         if not host_allowed(self._rules, organization_id, url):
             raise NodeFault("EGRESS_DENIED")
@@ -174,6 +176,7 @@ class PolicyHttpAction:
             transport = self._transport or httpx.AsyncHTTPTransport(trust_env=False, retries=0)
             async with asyncio.timeout(4), transport:
                 response = await transport.handle_async_request(request)
+                provider_status("tool.http", response.status_code)
                 try:
                     return await self._response_json(response)
                 finally:

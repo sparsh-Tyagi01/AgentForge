@@ -163,7 +163,8 @@ def test_ab_gate_routes_same_corpus_with_measured_cost_and_latency(pg_identity, 
         source = job["messages"][1]["content"]
         fallback = job["model"] != FAST
         if fallback:
-            sleep(0.45)  # Controlled fixture latency, never a production comparison.
+            # Keep the controlled provider difference above normal local/CI scheduling jitter.
+            sleep(2.5)
         content = '{"label":"closed"}' if source == INPUTS["closed"] else '{"label":"open"}'
         return reply(content, model="provider-deployment" if fallback else "test-fast-revision")
 
@@ -175,11 +176,13 @@ def test_ab_gate_routes_same_corpus_with_measured_cost_and_latency(pg_identity, 
     alternate["nodes"][-1]["config"]["model"] = FAST
     candidate, _ = published(h, alternate)
     data = register(h, golden("inference-routing"))
+    cohorts = [{}, {}]
+    for key, value in INPUTS.items():
+        for workflow, cohort in zip((baseline, candidate), cohorts, strict=True):
+            cohort[key] = classify(h, workflow, value)["id"]
     reports = []
-    for workflow in (baseline, candidate):
-        result = evaluate(
-            h, data, {key: classify(h, workflow, value)["id"] for key, value in INPUTS.items()}
-        )
+    for cohort in cohorts:
+        result = evaluate(h, data, cohort)
         assert result.status_code == 201, result.text
         reports.append(result.json())
     a, b = reports

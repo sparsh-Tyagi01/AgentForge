@@ -6,6 +6,7 @@ from typing import Annotated, Literal, Protocol
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, model_validator
 
+from app.core.observability.instrumentation import async_dependency, model_usage, provider_status
 from app.modules.inference.contracts import Model
 from app.modules.inference.prompts import Prompt
 from app.modules.nodes.contracts import NodeFault
@@ -77,6 +78,7 @@ class LiteLLMProxy:
         self.origin = origin
         self.transport = transport
 
+    @async_dependency("model.inference")
     async def complete(self, model: Model, prompt: Prompt, key: SecretStr) -> Completion:
         request = httpx.Request(
             "POST",
@@ -113,6 +115,7 @@ class LiteLLMProxy:
         try:
             async with transport:
                 response = await transport.handle_async_request(request)
+                provider_status("model.inference", response.status_code)
                 try:
                     if response.status_code in {408, 429} or response.status_code >= 500:
                         raise NodeFault(
@@ -140,6 +143,12 @@ class LiteLLMProxy:
                     completed = Completion.model_validate(decode_json(content))
                     if completed.model != model.response_model:
                         raise ValueError
+                    model_usage(
+                        model.response_model,
+                        input_tokens=completed.usage.prompt_tokens,
+                        output_tokens=completed.usage.completion_tokens,
+                        embedding=False,
+                    )
                     return completed
                 finally:
                     await response.aclose()

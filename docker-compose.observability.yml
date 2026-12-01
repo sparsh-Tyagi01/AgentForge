@@ -1,0 +1,121 @@
+x-observed: &observed
+  networks: [default, telemetry-ingest]
+  environment:
+    AGENTFORGE_OTLP_ORIGIN: ${AGENTFORGE_OTLP_ORIGIN:-http://otel-collector:4318}
+
+services:
+  api: *observed
+  worker: *observed
+  orchestrator: *observed
+  scheduler: *observed
+  knowledge: *observed
+  sre-observer:
+    <<: *observed
+    build:
+      context: .
+      dockerfile: infrastructure/docker/api.Dockerfile
+    command: [python, -m, app.core.observability.snapshot]
+    environment:
+      AGENTFORGE_OTLP_ORIGIN: ${AGENTFORGE_OTLP_ORIGIN:-http://otel-collector:4318}
+      AGENTFORGE_ENVIRONMENT: ${AGENTFORGE_ENVIRONMENT:-local}
+      AGENTFORGE_DATABASE_URL: ${AGENTFORGE_OBSERVER_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}}
+      AGENTFORGE_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    restart: on-failure
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.149.0@sha256:0fba96233274f6d665ac8831ad99dfe6479a9a20459f6e2719c0d20945773b46
+    command: [--config=/etc/otelcol-contrib/config.yaml]
+    volumes:
+      - ./infrastructure/monitoring/otel.yaml:/etc/otelcol-contrib/config.yaml:ro
+    networks: [telemetry-ingest, telemetry-ops]
+    mem_limit: 256m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  tempo:
+    image: grafana/tempo:2.9.0@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
+    command: [-config.file=/etc/tempo.yaml]
+    volumes:
+      - ./infrastructure/monitoring/tempo.yaml:/etc/tempo.yaml:ro
+      - sre-tempo:/var/tempo
+    depends_on:
+      tempo-permissions: {condition: service_completed_successfully}
+    networks: [telemetry-ops]
+    mem_limit: 512m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  tempo-permissions:
+    user: "0:0"
+    image: redis:8.4.0-alpine@sha256:4eec4565e45aa0b3966554c866bc73211e281b0b3d89fe9a33c982e6faca809d
+    entrypoint: [/bin/sh, -ec, 'mkdir -p /var/tempo/wal /var/tempo/blocks && chown 10001:10001 /var/tempo/wal /var/tempo/blocks']
+    volumes: [sre-tempo:/var/tempo]
+    networks: [telemetry-ops]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE]
+  prometheus:
+    image: prom/prometheus:v3.9.1@sha256:1f0f50f06acaceb0f5670d2c8a658a599affe7b0d8e78b898c1035653849a702
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=35d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/monitoring/agentforge-rules.yaml:/etc/prometheus/agentforge-rules.yaml:ro
+      - sre-prometheus:/prometheus
+    networks: [telemetry-ops]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  alertmanager:
+    image: prom/alertmanager:v0.30.0@sha256:abb750ac7b63116761c16dd481ae92496fbe04721686c0920f0fa4d0728cd4a6
+    command: [--config.file=/etc/alertmanager/alertmanager.yml, --storage.path=/alertmanager, --data.retention=120h, --cluster.listen-address=]
+    volumes:
+      - ./infrastructure/monitoring/alertmanager.yaml:/etc/alertmanager/alertmanager.yml:ro
+      - sre-alertmanager:/alertmanager
+    networks: [telemetry-ops]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  grafana:
+    image: grafana/grafana:12.4.2@sha256:83749231c3835e390a3144e5e940203e42b9589761f20ef3169c716e734ad505
+    ports: ["127.0.0.1:3001:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${AGENTFORGE_GRAFANA_ADMIN_PASSWORD:?Set a Grafana admin password for the observability stack}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ "$${#GF_SECURITY_ADMIN_PASSWORD}" -lt 16 ] || [ "$$GF_SECURITY_ADMIN_PASSWORD" = agentforge-local-observability-change-me ]; then
+          echo "Set a unique Grafana admin secret of at least 16 characters" >&2
+          exit 1
+        fi
+        exec /run.sh
+    volumes:
+      - ./infrastructure/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - sre-grafana:/var/lib/grafana
+    networks: [telemetry-ops, telemetry-ui]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+networks:
+  telemetry-ingest: {internal: true}
+  telemetry-ops: {internal: true}
+  telemetry-ui: {}
+
+volumes:
+  sre-tempo:
+  sre-prometheus:
+  sre-alertmanager:
+  sre-grafana:

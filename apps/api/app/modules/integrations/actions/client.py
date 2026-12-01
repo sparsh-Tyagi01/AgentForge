@@ -14,6 +14,7 @@ import httpx
 from pydantic import JsonValue, ValidationError
 
 from app.core.contracts import Contract
+from app.core.observability.instrumentation import async_dependency, provider_status
 from app.modules.integrations.actions.contracts import (
     SPECS,
     ActionCredential,
@@ -62,6 +63,7 @@ class ProviderClient:
     def __init__(self, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.transport = transport
 
+    @async_dependency("tool.provider")
     async def request(
         self,
         method: str,
@@ -85,6 +87,7 @@ class ProviderClient:
             transport = self.transport or httpx.AsyncHTTPTransport(trust_env=False, retries=0)
             async with transport:
                 response = await transport.handle_async_request(request)
+                provider_status("tool.provider", response.status_code)
                 try:
                     rate_limited = response.status_code == 403 and (
                         "retry-after" in response.headers

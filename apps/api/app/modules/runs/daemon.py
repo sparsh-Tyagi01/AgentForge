@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Callable
-from time import sleep
+from time import monotonic, sleep
 from uuid import UUID
 
 from sqlalchemy import Engine, create_engine, exists, or_, select
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import postgres_connect_args
 from app.core.logging import configure_logging
+from app.core.observability import runtime
 from app.modules.identity.models import Organization
 from app.modules.lifecycle.service import tenant_context
 from app.modules.persistence.models import NodeAttempt, NodeRun, OutboxEvent, WorkflowRun
@@ -104,16 +105,43 @@ def dispatch_one(engine: Engine, org: UUID, publish: Publish) -> bool:
         if event is None:
             return False
         event.attempts += 1
-        try:
-            publish(event)
-        except Exception:
-            # Raw broker exceptions can contain credentials or connection strings.
-            log.warning("workflow_dispatch_failed")
-            event.last_error_code = "BROKER_UNAVAILABLE"
-            event.available_at = at + retry_delay(event.id, event.attempts, base=2, cap=60)
-        else:
-            event.published_at = database_now(db)
-            event.last_error_code = None
+        run = None
+        if runtime.configured() is not None and event.run_id is not None:
+            run = db.scalar(
+                select(WorkflowRun).where(
+                    WorkflowRun.organization_id == org,
+                    WorkflowRun.id == event.run_id,
+                )
+            )
+        trace = (run.correlation_id or run.id) if run else None
+        ids = (
+            {
+                "organization_id": org,
+                "run_id": run.id,
+                "workflow_version_id": run.workflow_version_id,
+            }
+            if run
+            else None
+        )
+        with runtime.span("workflow.dispatch", trace=trace, ids=ids):
+            started = monotonic()
+            try:
+                publish(event)
+            except Exception:
+                # Raw broker exceptions can contain credentials or connection strings.
+                log.warning("workflow_dispatch_failed")
+                runtime.dependency("workflow.dispatch", started, "unavailable")
+                event.last_error_code = "BROKER_UNAVAILABLE"
+                event.available_at = at + retry_delay(event.id, event.attempts, base=2, cap=60)
+            else:
+                event.published_at = database_now(db)
+                event.last_error_code = None
+                runtime.dependency("workflow.dispatch", started, "ok")
+                runtime.record(
+                    "dispatch_lag_seconds",
+                    (event.published_at - event.created_at).total_seconds(),
+                    {"queue": event.routing_queue or WORKFLOW_QUEUE},
+                )
         return True
 
 
@@ -147,6 +175,7 @@ def main() -> None:
 
     configure_logging()
     settings = get_settings()
+    runtime.configure(settings, "orchestrator")
     url = settings.database_url.get_secret_value()
     engine = create_engine(
         url,
@@ -168,6 +197,7 @@ def main() -> None:
             task_id=str(event.id),
             queue=event.routing_queue or WORKFLOW_QUEUE,
             retry=False,
+            headers={"traceparent": parent} if (parent := runtime.traceparent()) else None,
         )
 
     try:

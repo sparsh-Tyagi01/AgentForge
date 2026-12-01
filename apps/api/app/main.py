@@ -1,6 +1,7 @@
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from time import monotonic
 from uuid import uuid4
 
 import httpx
@@ -17,6 +18,8 @@ from app.core.config import Settings, get_settings
 from app.core.contracts import ErrorDetail, ErrorResponse
 from app.core.dependencies import DependencyProbe, InfrastructureProbe
 from app.core.logging import configure_logging
+from app.core.observability import runtime
+from app.core.observability.instrumentation import http
 from app.modules.agents.routes import router as agent_router
 from app.modules.debugger.routes import router as debugger_router
 from app.modules.debugger.stream import StreamBudget
@@ -56,6 +59,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         configure_logging()
+        telemetry_settings = identity_settings if probe is not None else get_settings()
+        if telemetry_settings is not None:
+            runtime.configure(telemetry_settings, "api")
         active_probe = (
             probe if probe is not None else InfrastructureProbe.from_settings(get_settings())
         )
@@ -134,24 +140,29 @@ def create_app(
         call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         # Generate locally: attacker-provided correlation headers are never logged.
-        request.state.request_id = str(uuid4())
-        try:
-            response = await call_next(request)
-        except Exception:
-            logger.error("unhandled_error", extra={"request_id": request.state.request_id})
-            response = error_response(request, 500, "internal_error", "Internal server error")
-        response.headers["X-Request-ID"] = request.state.request_id
-        response.headers.setdefault("Cache-Control", "no-store")
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        logger.info(
-            "request_completed",
-            extra={
-                "request_id": request.state.request_id,
-                "status_code": response.status_code,
-            },
-        )
-        return response
+        trace_id = uuid4()
+        request.state.request_id = str(trace_id)
+        started = monotonic()
+        with runtime.span("api.request", trace=trace_id, root=True) as handle:
+            try:
+                response = await call_next(request)
+            except Exception:
+                logger.error("unhandled_error", extra={"request_id": request.state.request_id})
+                response = error_response(request, 500, "internal_error", "Internal server error")
+            response.headers["X-Request-ID"] = request.state.request_id
+            response.headers.setdefault("Cache-Control", "no-store")
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            logger.info(
+                "request_completed",
+                extra={
+                    "request_id": request.state.request_id,
+                    "status_code": response.status_code,
+                },
+            )
+            route = request.scope.get("route")
+            http(handle, getattr(route, "operation_id", None), response.status_code, started)
+            return response
 
     application.include_router(router, prefix="/api/v1")
     application.include_router(identity_router, prefix="/api/v1")

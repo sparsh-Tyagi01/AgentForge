@@ -9,6 +9,8 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
+from app.core.observability import runtime
+from app.core.observability.commits import after_commit
 from app.modules.identity.models import IdentityAudit
 from app.modules.nodes.contracts import Completed, ErrorCode, Failed, NodeError, NodeResult
 from app.modules.persistence.models import (
@@ -115,6 +117,8 @@ def queue(db: Session, run: WorkflowRun, node: NodeRun, at: datetime, *, externa
 def dead_letter(
     db: Session, node: NodeRun, reason: DeadLetterReason, attempt: NodeAttempt | None = None
 ) -> None:
+    outcome = "unknown" if reason == "EXTERNAL_OUTCOME_UNKNOWN" else "failed"
+    after_commit(db, "dead_letters", {"result": outcome})
     db.add(
         RunDeadLetter(
             organization_id=node.organization_id,
@@ -193,6 +197,7 @@ def finish_attempt(
                     ),
                 )
         if due is not None and run.deadline_at is not None and due < run.deadline_at:
+            after_commit(db, "worker_retries", {"result": "retry"})
             node.sdk_attempt += 1
             node.status = "WAITING"
             node.wake_at = due
@@ -315,10 +320,26 @@ def stop(
     run.ended_at = at
     run.next_tick_at = None
     clear_pending(db, run)
+    after_commit(
+        db, "run_terminal", {"status": status}, seconds=(at - run.created_at).total_seconds()
+    )
 
 
 def advance(db: Session, run: WorkflowRun, *, at: datetime | None = None) -> None:
     """Advance one locked run. Calls from admission own the uncommitted row."""
+    with runtime.span(
+        "workflow.advance",
+        trace=run.correlation_id or run.id,
+        ids={
+            "run_id": run.id,
+            "organization_id": run.organization_id,
+            "workflow_version_id": run.workflow_version_id,
+        },
+    ):
+        _advance(db, run, at=at)
+
+
+def _advance(db: Session, run: WorkflowRun, *, at: datetime | None = None) -> None:
     if run.status in RUN_DONE or run.plan_jsonb is None:
         return
     at = at or database_now(db)
@@ -350,6 +371,7 @@ def advance(db: Session, run: WorkflowRun, *, at: datetime | None = None) -> Non
             elif attempt.result_jsonb is not None:
                 finish_attempt(db, run, node, attempt, manifest, at)
             elif attempt.lease_expires_at <= at:
+                after_commit(db, "lease_expired", {"result": "timeout"})
                 attempt.status, attempt.ended_at, attempt.error_code = "TIMED_OUT", at, "TIMEOUT"
                 mark_external_claim(attempt, manifest)
                 if attempt.external_started_at is not None:

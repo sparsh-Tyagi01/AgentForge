@@ -4,6 +4,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from time import monotonic
 from uuid import UUID
 
 from sqlalchemy import Engine, select
@@ -11,6 +12,7 @@ from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.core.observability import runtime
 from app.modules.agents.contracts import AGENT_CAPABILITY, AGENT_NODE
 from app.modules.identity.models import Organization
 from app.modules.inference.accounting import Permit as InferencePermit
@@ -32,6 +34,7 @@ from app.modules.persistence.models import (
     JsonObject,
     NodeAttempt,
     NodeRun,
+    OutboxEvent,
     WorkflowRun,
     WorkflowVersion,
 )
@@ -70,6 +73,8 @@ class Claim:
     workflow_version_id: UUID
     permit: HttpPermit | ProviderPermit | InferencePermit | None = None
     approval_required: bool = False
+    queue_seconds: float | None = None
+    routing_queue: str | None = None
 
 
 TASK_TIME_LIMIT = 30
@@ -230,6 +235,15 @@ def claim(
         rejection = "UNAUTHORIZED"
     elif node.resolved_inputs is None:
         rejection = "INVALID_INPUT"
+    dispatch = None
+    if runtime.configured() is not None:
+        dispatch = db.execute(
+            select(OutboxEvent.created_at, OutboxEvent.routing_queue).where(
+                OutboxEvent.organization_id == message.organization_id,
+                OutboxEvent.run_id == message.run_id,
+                OutboxEvent.id == message.dispatch_id,
+            )
+        ).one_or_none()
     return Claim(
         ctx,
         spec.type,
@@ -240,6 +254,8 @@ def claim(
         run.workflow_version_id,
         permit,
         approval_required,
+        (at - dispatch.created_at).total_seconds() if dispatch else None,
+        dispatch.routing_queue if dispatch else None,
     )
 
 
@@ -331,7 +347,11 @@ async def execute_with_heartbeat(
     if claimed.node_type == AGENT_NODE:
         from app.modules.runs.agent import execute_agent
 
-        execution = asyncio.create_task(execute_agent(engine, settings, message, claimed))
+        async def reason() -> NodeResult | None:
+            with runtime.span("agent.execute"):
+                return await execute_agent(engine, settings, message, claimed)
+
+        execution = asyncio.create_task(reason())
     else:
         execution = asyncio.create_task(
             NodeRuntime(
@@ -366,12 +386,18 @@ async def execute_with_heartbeat(
             await asyncio.gather(execution, return_exceptions=True)
 
 
-def execute_delivery(engine: Engine, settings: Settings, message: Delivery) -> None:
+def execute_delivery(
+    engine: Engine,
+    settings: Settings,
+    message: Delivery,
+    *,
+    broker_trace: object = None,
+) -> None:
     with Session(engine) as db, db.begin():
         claimed = claim(
             db, message, lease_seconds=settings.workflow_lease_seconds, settings=settings
         )
-    if claimed is None or claimed.approval_required:
+    if claimed is None:
         return
     identifiers = {
         "correlation_id": claimed.correlation_id,
@@ -381,6 +407,37 @@ def execute_delivery(engine: Engine, settings: Settings, message: Delivery) -> N
         "node_run_id": message.node_run_id,
         "attempt_id": claimed.context.attempt_id,
     }
+    with runtime.span(
+        "worker.attempt", trace=claimed.correlation_id, parent=broker_trace, ids=identifiers
+    ) as handle:
+        if claimed.queue_seconds is not None and claimed.routing_queue is not None:
+            runtime.record(
+                "queue_wait_seconds", claimed.queue_seconds, {"queue": claimed.routing_queue}
+            )
+        if claimed.approval_required:
+            if handle is not None:
+                handle.set_attribute("agentforge.result", "approval")
+            return
+        started = monotonic()
+        runtime.busy(1)
+        outcome = "failed"
+        try:
+            outcome = execute_claim(engine, settings, message, claimed, identifiers)
+        finally:
+            runtime.busy(-1)
+            runtime.add("worker_attempts", attrs={"result": outcome})
+            runtime.record("worker_duration_seconds", monotonic() - started, {"result": outcome})
+        if handle is not None:
+            handle.set_attribute("agentforge.result", outcome)
+
+
+def execute_claim(
+    engine: Engine,
+    settings: Settings,
+    message: Delivery,
+    claimed: Claim,
+    identifiers: dict[str, UUID],
+) -> str:
     log.info("workflow_attempt_claimed", extra=identifiers)
     result: NodeResult | None
     if claimed.rejection is None:
@@ -393,3 +450,5 @@ def execute_delivery(engine: Engine, settings: Settings, message: Delivery) -> N
             recorded = report(db, message, claimed.context.attempt_id, result)
         if recorded:
             log.info("workflow_attempt_result_recorded", extra=identifiers)
+            return "failed" if isinstance(result, Failed) else "ok"
+    return "unknown"

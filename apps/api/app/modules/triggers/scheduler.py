@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.database import postgres_connect_args
 from app.core.logging import configure_logging
+from app.core.observability import runtime
 from app.modules.identity.models import Organization
 from app.modules.lifecycle.service import tenant_context
 from app.modules.persistence.models import JsonObject, Trigger
@@ -122,6 +123,7 @@ def run_forever(engine: Engine, settings: Settings) -> None:
 def main() -> None:
     configure_logging()
     settings = get_settings()
+    runtime.configure(settings, "scheduler")
     url = settings.database_url.get_secret_value()
     engine = create_engine(
         url,

@@ -33,6 +33,11 @@ jobs:
           exit "${result:-0}"
       - run: make build
       - run: cp .env.example .env
+      - name: Validate observability configuration and exercise alert rules
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.observability.yml --env-file .env.example config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.observability.yml --env-file .env.example run --rm --no-deps --entrypoint /bin/promtool prometheus check config /etc/prometheus/prometheus.yml
+          docker compose -f docker-compose.yml -f docker-compose.observability.yml --env-file .env.example run --rm --no-deps -v "$PWD/infrastructure/monitoring:/rules:ro" -w /rules --entrypoint /bin/promtool prometheus test rules alert-tests.yaml
       - name: Boot the complete local environment
         run: docker compose up --build -d --wait --wait-timeout 240
       - name: Verify the installed container contract

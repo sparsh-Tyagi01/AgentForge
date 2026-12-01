@@ -11,6 +11,7 @@ from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.core.observability import runtime
 from app.modules.identity.models import IdentityAudit
 from app.modules.identity.routes import audit
 from app.modules.nodes.runtime import value_guard
@@ -127,7 +128,17 @@ def admit(
         ]
     )
     db.flush()
-    advance(db, run, at=at)
+    with runtime.span(
+        "workflow.admission",
+        trace=run.correlation_id or run.id,
+        root=not isinstance(request_id, str),
+        ids={
+            "run_id": run.id,
+            "organization_id": run.organization_id,
+            "workflow_version_id": run.workflow_version_id,
+        },
+    ):
+        advance(db, run, at=at)
     details: dict[str, str | list[str] | None] = {
         "workflow_id": str(workflow.id),
         "version_id": str(version.id),
